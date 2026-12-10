@@ -1,0 +1,333 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/widgets/safar_photo.dart';
+import 'owner_demo_data.dart';
+
+class NumberedRoomEditor extends StatefulWidget {
+  const NumberedRoomEditor({super.key, required this.property, this.room});
+
+  final DemoProperty property;
+  final RoomType? room;
+
+  @override
+  State<NumberedRoomEditor> createState() => _NumberedRoomEditorState();
+}
+
+class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
+  static const _photos = MethodChannel('safar/room_photos');
+  final _form = GlobalKey<FormState>();
+  late final _number = TextEditingController(text: widget.room?.roomNumber);
+  late final _details = TextEditingController(
+    text: widget.room == null
+        ? ''
+        : widget.room!.description.isEmpty
+        ? widget.room!.beds
+        : widget.room!.description,
+  );
+  late final _price = TextEditingController(text: widget.room?.rate.toString());
+  bool get _pooled => widget.room?.isPooled ?? false;
+  late RoomCategory _category =
+      widget.room?.category ??
+      switch (widget.room?.id) {
+        'deluxe' => RoomCategory.deluxe,
+        'family' => RoomCategory.basic,
+        _ => RoomCategory.standard,
+      };
+  late int _seats = widget.room?.capacity ?? 2;
+  late final _amenities = (widget.room?.amenities ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .where((item) => item.isNotEmpty)
+      .toSet();
+  late final _amenityOptions = {...roomAmenities, ..._amenities};
+  late String? _cover = widget.room?.advertisementPhoto;
+  late final List<String> _detailPhotos = [...?widget.room?.photos];
+  bool _picking = false;
+
+  @override
+  void dispose() {
+    _number.dispose();
+    _details.dispose();
+    _price.dispose();
+    super.dispose();
+  }
+
+  void _message(String message) =>
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+
+  Future<void> _pickPhoto({required bool cover}) async {
+    if (_picking || (!cover && _detailPhotos.length >= 4)) return;
+    setState(() => _picking = true);
+    try {
+      final path = await _photos.invokeMethod<String>('pickRoomPhoto');
+      if (!mounted || path == null) return;
+      setState(() {
+        if (cover) {
+          _cover = path;
+        } else if (_detailPhotos.length < 4) {
+          _detailPhotos.add(path);
+        }
+      });
+    } on PlatformException catch (error) {
+      if (mounted) _message(error.message ?? 'Unable to choose a photo.');
+    } on MissingPluginException {
+      if (mounted) _message('Photo selection is available on Android.');
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  void _save() {
+    if (_picking || !_form.currentState!.validate()) return;
+    if (_amenities.isEmpty) {
+      _message('Select at least one amenity.');
+      return;
+    }
+    if (!_pooled && (_cover == null || _detailPhotos.isEmpty)) {
+      _message('Add one advertisement photo and at least one detail photo.');
+      return;
+    }
+    final number = _number.text.trim();
+    final existing = widget.room;
+    final children = _pooled ? existing!.children.clamp(0, _seats - 1) : 0;
+    widget.property.saveRoom(
+      RoomType(
+        id: existing?.id ?? '',
+        name: _pooled ? existing!.name : '${_category.label} Room $number',
+        roomNumber: number.isEmpty ? null : number,
+        isPooled: _pooled,
+        category: _category,
+        units: existing?.units ?? 1,
+        rate: int.parse(_price.text.trim()),
+        adults: _seats - children,
+        children: children,
+        beds: _pooled ? existing!.beds : '$_seats-seater',
+        description: _details.text.trim(),
+        amenities: _amenityOptions.where(_amenities.contains).join(', '),
+        policies: existing?.policies ?? 'Follow the property’s house policies.',
+        photos: List.unmodifiable(_detailPhotos),
+        advertisementPhoto: _cover,
+        active: existing?.active ?? true,
+      ),
+    );
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final border = OutlineInputBorder(borderRadius: BorderRadius.circular(12));
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.room == null ? 'Add Room' : 'Edit Room'),
+      ),
+      body: Form(
+        key: _form,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _section('Room details', [
+                TextFormField(
+                  controller: _number,
+                  keyboardType: TextInputType.text,
+                  textInputAction: TextInputAction.next,
+                  textCapitalization: TextCapitalization.characters,
+                  maxLength: 20,
+                  decoration: InputDecoration(
+                    labelText: 'Room number',
+                    hintText: 'e.g. 204 or A-12',
+                    helperText: _pooled
+                        ? 'Optional for shared inventory'
+                        : null,
+                    border: border,
+                  ),
+                  validator: (value) {
+                    final number = (value ?? '').trim();
+                    if (number.isEmpty) {
+                      return _pooled ? null : 'Enter the room number';
+                    }
+                    if (widget.property.rooms.any(
+                      (room) =>
+                          room.id != widget.room?.id &&
+                          room.roomNumber?.toLowerCase() ==
+                              number.toLowerCase(),
+                    )) {
+                      return 'This room number is already in use';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<RoomCategory>(
+                  initialValue: _category,
+                  decoration: InputDecoration(
+                    labelText: 'Room type',
+                    border: border,
+                  ),
+                  items: [
+                    for (final category in RoomCategory.values)
+                      DropdownMenuItem(
+                        value: category,
+                        child: Text(category.label),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _category = value);
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<int>(
+                  initialValue: _seats,
+                  decoration: InputDecoration(
+                    labelText: 'Seating capacity',
+                    border: border,
+                  ),
+                  items: [
+                    for (final seats in {
+                      2,
+                      3,
+                      4,
+                      5,
+                      if (_pooled) widget.room!.capacity,
+                    })
+                      DropdownMenuItem(
+                        value: seats,
+                        child: Text('$seats-seater'),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _seats = value);
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _details,
+                  maxLines: 3,
+                  maxLength: 600,
+                  decoration: InputDecoration(
+                    labelText: 'Room description',
+                    border: border,
+                    alignLabelWithHint: true,
+                  ),
+                  validator: (value) =>
+                      (value ?? '').trim().isEmpty ? 'Describe the room' : null,
+                ),
+                TextFormField(
+                  controller: _price,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: 'Price per night (PKR)',
+                    border: border,
+                    prefixText: 'Rs. ',
+                  ),
+                  validator: (value) {
+                    final price = int.tryParse((value ?? '').trim());
+                    return price == null || price <= 0 || price > 1000000
+                        ? 'Enter a nightly price from PKR 1 to 1,000,000'
+                        : null;
+                  },
+                ),
+              ]),
+              _section('Amenities', [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    for (final amenity in _amenityOptions)
+                      FilterChip(
+                        label: Text(amenity),
+                        selected: _amenities.contains(amenity),
+                        onSelected: (selected) => setState(() {
+                          if (selected) {
+                            _amenities.add(amenity);
+                          } else {
+                            _amenities.remove(amenity);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+              ]),
+              _section('Advertisement photo', [
+                Text(
+                  'This photo appears on the room card in Traveler Home.',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                if (_cover case final photo?)
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: SafarPhoto(photo, height: 150),
+                  ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.add_photo_alternate_outlined),
+                  onPressed: _picking ? null : () => _pickPhoto(cover: true),
+                  label: Text(
+                    _cover == null
+                        ? 'Upload advertisement photo'
+                        : 'Replace advertisement photo',
+                  ),
+                ),
+              ]),
+              _section('Room details photos · ${_detailPhotos.length}/4', [
+                for (final (index, photo) in _detailPhotos.indexed)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: SafarPhoto(photo, width: 55, height: 46),
+                    ),
+                    title: Text('Photo ${index + 1}'),
+                    trailing: IconButton(
+                      tooltip: 'Remove photo ${index + 1}',
+                      onPressed: _picking
+                          ? null
+                          : () => setState(() => _detailPhotos.removeAt(index)),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.photo_library_outlined),
+                  onPressed: _picking || _detailPhotos.length >= 4
+                      ? null
+                      : () => _pickPhoto(cover: false),
+                  label: const Text('Upload room photo'),
+                ),
+              ]),
+            ],
+          ),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+        child: FilledButton(
+          onPressed: _picking ? null : _save,
+          child: const Text('Save Room'),
+        ),
+      ),
+    );
+  }
+
+  Widget _section(String title, List<Widget> children) => Card.outlined(
+    margin: const EdgeInsets.only(bottom: 12),
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 10),
+          ...children,
+        ],
+      ),
+    ),
+  );
+}
