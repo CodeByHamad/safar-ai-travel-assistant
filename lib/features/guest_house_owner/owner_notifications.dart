@@ -89,6 +89,7 @@ List<OwnerAlert> ownerAlerts(
   for (final deal in property.campaigns.where(
     (deal) =>
         deal.published &&
+        !property.isDealEnded(deal.id) &&
         !deal.start.isAfter(now) &&
         deal.end.isBefore(now.add(const Duration(days: 3))),
   )) {

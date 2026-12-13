@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../core/widgets/safar_photo.dart';
 import 'owner_demo_data.dart';
 import 'owner_operations.dart';
 
@@ -23,11 +25,42 @@ class _OwnerSettingsState extends State<OwnerSettings> {
   late final _name = TextEditingController(text: widget.property.ownerName);
   late final _email = TextEditingController(text: widget.property.ownerEmail);
   late var _appearance = widget.appearance;
+  late final _bankAccount = TextEditingController(
+    text: widget.property.walkInAccount,
+  );
+  late String? _bankQr = widget.property.walkInBankQr;
+  bool _pickingQr = false;
+
+  Future<void> _pickBankQr() async {
+    setState(() => _pickingQr = true);
+    try {
+      final path = await const MethodChannel('safar/room_photos')
+          .invokeMethod<String>('pickRoomPhoto');
+      if (mounted && path != null) setState(() => _bankQr = path);
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the photo picker.')),
+        );
+      }
+    } on MissingPluginException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Photo selection is available on Android.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _pickingQr = false);
+    }
+  }
 
   @override
   void dispose() {
     _name.dispose();
     _email.dispose();
+    _bankAccount.dispose();
     super.dispose();
   }
 
@@ -117,6 +150,63 @@ class _OwnerSettingsState extends State<OwnerSettings> {
                 setState(() => _appearance = value);
                 widget.onAppearanceChanged(value);
               },
+            ),
+          ),
+        ),
+        Card.outlined(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Walk-in online payments',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _bankAccount,
+                  decoration: const InputDecoration(
+                    labelText: 'Bank account or IBAN (optional)',
+                  ),
+                ),
+                if (_bankQr case final qr?)
+                  SafarPhoto(
+                    qr,
+                    height: 140,
+                    fit: BoxFit.contain,
+                    semanticLabel: 'Bank payment QR',
+                  ),
+                OutlinedButton.icon(
+                  onPressed: _pickingQr ? null : _pickBankQr,
+                  icon: const Icon(Icons.qr_code_2),
+                  label: const Text('Upload bank-issued QR'),
+                ),
+                if (_bankQr != null)
+                  TextButton(
+                    onPressed: _pickingQr
+                        ? null
+                        : () => setState(() => _bankQr = null),
+                    child: const Text('Remove QR'),
+                  ),
+                FilledButton(
+                  onPressed: _pickingQr
+                      ? null
+                      : () {
+                          widget.property.saveWalkInPaymentDetails(
+                            _bankAccount.text,
+                            _bankQr,
+                          );
+                          FocusScope.of(context).unfocus();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Walk-in payment details saved'),
+                            ),
+                          );
+                        },
+                  child: const Text('Save payment details'),
+                ),
+              ],
             ),
           ),
         ),

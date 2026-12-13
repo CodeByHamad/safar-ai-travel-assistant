@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../core/widgets/safar_photo.dart';
 import '../bookings/booking_model.dart';
 import 'owner_bookings.dart';
 import 'owner_demo_data.dart';
@@ -100,87 +101,246 @@ class _OwnerTicketScannerState extends State<OwnerTicketScanner> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Verify Booking Pass')),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Card.outlined(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Verify Booking Pass')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            margin: EdgeInsets.zero,
+            color: const Color(0xFF0B3F46),
+            clipBehavior: Clip.antiAlias,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_camera)
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: SizedBox(
-                      height: 210,
-                      child: MobileScanner(
-                        controller: _scanner,
-                        errorBuilder: (context, error) => const Center(
-                          child: Text(
-                            'Camera unavailable. Allow camera access or enter the reference below.',
-                          ),
+                SizedBox(
+                  height: 242,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final side = (constraints.maxWidth - 40).clamp(
+                        0.0,
+                        182.0,
+                      );
+                      final window = Rect.fromCenter(
+                        center: Offset(
+                          constraints.maxWidth / 2,
+                          constraints.maxHeight / 2,
                         ),
-                        onDetect: (capture) {
-                          final code = capture.barcodes.firstOrNull?.rawValue;
-                          if (code != null) _verify(code);
-                        },
-                      ),
-                    ),
-                  )
-                else
-                  const Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Icon(Icons.qr_code_scanner, size: 64),
+                        width: side,
+                        height: side,
+                      );
+                      return Stack(
+                        clipBehavior: Clip.hardEdge,
+                        children: [
+                          if (_camera)
+                            Positioned.fill(
+                              child: MobileScanner(
+                                controller: _scanner,
+                                scanWindow: window,
+                                errorBuilder: (context, error) =>
+                                    const ColoredBox(
+                                      color: Color(0xFF0B3F46),
+                                      child: Center(
+                                        child: Padding(
+                                          padding: EdgeInsets.all(24),
+                                          child: Text(
+                                            'Camera unavailable. Allow camera access or enter the reference below.',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                onDetect: (capture) {
+                                  final code =
+                                      capture.barcodes.firstOrNull?.rawValue;
+                                  if (code != null) _verify(code);
+                                },
+                              ),
+                            ),
+                          Positioned.fromRect(
+                            rect: window,
+                            child: IgnorePointer(
+                              child: _BookingScanFrame(camera: _camera),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
-                const Text(
-                  'Scan a paid Safar AI demo booking pass or enter the reference below.',
                 ),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () => setState(() => _camera = !_camera),
-                      icon: const Icon(Icons.camera_alt_outlined),
-                      label: Text(_camera ? 'Close camera' : 'Open camera'),
-                    ),
-                    if (_camera)
-                      IconButton(
-                        tooltip: 'Toggle flashlight',
-                        onPressed: _scanner.toggleTorch,
-                        icon: const Icon(Icons.flashlight_on_outlined),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        _camera
+                            ? 'Align the booking QR inside the frame'
+                            : 'Scan a booking QR',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: Colors.white,
+                        ),
                       ),
-                  ],
+                      if (!_camera)
+                        const Text(
+                          'Use the QR on a paid Safar AI booking pass.',
+                          style: TextStyle(color: Color(0xFFD5F1F3)),
+                        ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: () => setState(() => _camera = !_camera),
+                            icon: Icon(
+                              _camera
+                                  ? Icons.videocam_off_outlined
+                                  : Icons.camera_alt_outlined,
+                            ),
+                            label: Text(
+                              _camera ? 'Close camera' : 'Open camera',
+                            ),
+                          ),
+                          if (_camera)
+                            ValueListenableBuilder<MobileScannerState>(
+                              valueListenable: _scanner,
+                              builder: (context, state, child) =>
+                                  IconButton.filledTonal(
+                                    tooltip: state.torchState == TorchState.on
+                                        ? 'Turn flashlight off'
+                                        : 'Turn flashlight on',
+                                    onPressed:
+                                        state.torchState ==
+                                            TorchState.unavailable
+                                        ? null
+                                        : _scanner.toggleTorch,
+                                    icon: Icon(
+                                      state.torchState == TorchState.on
+                                          ? Icons.flashlight_off_outlined
+                                          : Icons.flashlight_on_outlined,
+                                    ),
+                                  ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _reference,
-          decoration: const InputDecoration(
-            labelText: 'Booking reference',
-            border: OutlineInputBorder(),
-          ),
-          onSubmitted: _verify,
-        ),
-        const SizedBox(height: 8),
-        FilledButton(
-          onPressed: () => _verify(_reference.text),
-          child: const Text('Verify Reference'),
-        ),
-        if (_result case final result?)
+          const SizedBox(height: 16),
           Card.outlined(
-            child: ListTile(
-              leading: const Icon(Icons.error_outline),
-              title: Text(result),
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Verify manually', style: theme.textTheme.titleLarge),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Enter the reference shown on the booking pass.',
+                    style: TextStyle(color: colors.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _reference,
+                    textCapitalization: TextCapitalization.characters,
+                    textInputAction: TextInputAction.done,
+                    decoration: const InputDecoration(
+                      prefixIcon: Icon(Icons.confirmation_number_outlined),
+                      labelText: 'Booking reference',
+                    ),
+                    onSubmitted: _verify,
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: () => _verify(_reference.text),
+                    icon: const Icon(Icons.verified_outlined),
+                    label: const Text('Verify Reference'),
+                  ),
+                  if (_result case final result?) ...[
+                    const SizedBox(height: 10),
+                    Semantics(
+                      liveRegion: true,
+                      child: Material(
+                        color: colors.errorContainer,
+                        borderRadius: BorderRadius.circular(12),
+                        child: ListTile(
+                          leading: Icon(
+                            Icons.error_outline,
+                            color: colors.onErrorContainer,
+                          ),
+                          title: Text(
+                            result,
+                            style: TextStyle(color: colors.onErrorContainer),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
-      ],
-    ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BookingScanFrame extends StatelessWidget {
+  const _BookingScanFrame({required this.camera});
+  final bool camera;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    alignment: Alignment.center,
+    children: [
+      for (final (alignment, top, left) in [
+        (Alignment.topLeft, true, true),
+        (Alignment.topRight, true, false),
+        (Alignment.bottomLeft, false, true),
+        (Alignment.bottomRight, false, false),
+      ])
+        Align(
+          alignment: alignment,
+          child: Container(
+            width: 25,
+            height: 25,
+            decoration: BoxDecoration(
+              border: Border(
+                top: top
+                    ? const BorderSide(color: Color(0xFF8BDBE2), width: 3)
+                    : BorderSide.none,
+                bottom: top
+                    ? BorderSide.none
+                    : const BorderSide(color: Color(0xFF8BDBE2), width: 3),
+                left: left
+                    ? const BorderSide(color: Color(0xFF8BDBE2), width: 3)
+                    : BorderSide.none,
+                right: left
+                    ? BorderSide.none
+                    : const BorderSide(color: Color(0xFF8BDBE2), width: 3),
+              ),
+            ),
+          ),
+        ),
+      if (!camera)
+        const Icon(
+          Icons.qr_code_scanner_rounded,
+          color: Color(0xFF8BDBE2),
+          size: 58,
+        ),
+    ],
   );
 }
 
@@ -202,14 +362,21 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
   final _units = TextEditingController(text: '1');
+  final _roomNumbers = TextEditingController();
   final _adults = TextEditingController(text: '1');
   final _children = TextEditingController(text: '0');
   final _requests = TextEditingController();
+  final _transferReference = TextEditingController();
   late RoomType? _room = widget.property.activeRooms.firstOrNull;
   DateTime _arrival = DateTime.now();
   DateTime _departure = DateTime.now().add(const Duration(days: 1));
   WalkInPayment _payment = WalkInPayment.cash;
   bool _checkIn = false;
+  bool _paymentReceived = false;
+  bool get _online => _payment == WalkInPayment.online;
+  bool get _hasBankDetails =>
+      widget.property.walkInBankQr != null ||
+      widget.property.walkInAccount.isNotEmpty;
 
   @override
   void dispose() {
@@ -217,9 +384,11 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
       _name,
       _phone,
       _units,
+      _roomNumbers,
       _adults,
       _children,
       _requests,
+      _transferReference,
     ]) {
       field.dispose();
     }
@@ -246,6 +415,7 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   void _save() {
+    if (!_paymentReceived || (_online && !_hasBankDetails)) return;
     if (!_form.currentState!.validate()) return;
     final room = _room;
     if (room == null ||
@@ -254,7 +424,19 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
       _error('Choose a room and a checkout date after arrival.');
       return;
     }
-    final units = int.parse(_units.text.trim());
+    final units = room.isPooled ? int.parse(_units.text.trim()) : 1;
+    final numbers = room.isPooled
+        ? _roomNumbers.text
+              .split(',')
+              .map((number) => number.trim().toUpperCase())
+              .toList()
+        : [room.roomNumber!];
+    if (numbers.length != units ||
+        numbers.any((number) => number.isEmpty) ||
+        numbers.toSet().length != units) {
+      _error('Enter a different room number for each room.');
+      return;
+    }
     final adults = int.parse(_adults.text.trim());
     final children = int.parse(_children.text.trim());
     final dates = DateTimeRange(start: _arrival, end: _departure);
@@ -273,6 +455,18 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
     }
     if (units > available) {
       _error('Only $available room(s) are available for this stay.');
+      return;
+    }
+    if (!widget.property.roomNumbersAvailable(
+      room,
+      numbers,
+      widget.property.bookings(widget.repository),
+      dates,
+      DateTime.now(),
+    )) {
+      _error(
+        'A room number is already reserved or belongs to another room listing.',
+      );
       return;
     }
     final profile = widget.property.profile;
@@ -297,7 +491,7 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
             : dealSavings(deal, room.rate, units * _nights),
         option: room.name,
         traveler: _name.text.trim(),
-        propertyId: DemoProperty.id,
+        propertyId: widget.property.propertyId,
         roomTypeId: room.id,
         guestCount: adults + children,
         specifications: ['$adults adult(s) · $children child(ren)'],
@@ -309,9 +503,18 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
       ),
       phone: _phone.text.trim(),
       payment: _payment,
+      paymentReceived: _paymentReceived,
+      roomNumbers: numbers,
+      paymentReference: _transferReference.text,
     );
+    if (booking == null) {
+      _error(
+        'Confirm payment and enter the transfer reference before booking.',
+      );
+      return;
+    }
     var checkedIn = false;
-    if (_checkIn) {
+    if (_checkIn && _canCheckInImmediately) {
       final now = DateTime.now();
       checkedIn = widget.repository.checkIn(
         booking,
@@ -368,18 +571,28 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
   @override
   Widget build(BuildContext context) {
     final room = _room;
-    final units = (int.tryParse(_units.text.trim()) ?? 0).clamp(0, 100);
+    final units = room?.isPooled == false
+        ? 1
+        : (int.tryParse(_units.text.trim()) ?? 0).clamp(0, 100);
     final quantity = units * (_nights < 0 ? 0 : _nights);
     final rate = room?.rate ?? 0;
     final deal = room == null ? null : _offer(room, units);
     final discount = deal == null ? 0 : dealSavings(deal, rate, quantity);
-    final canCheckIn =
-        _payment != WalkInPayment.atProperty &&
-        DateUtils.isSameDay(_arrival, DateTime.now());
+    final available = room == null || _nights < 1
+        ? null
+        : widget.property.availableForStay(
+            room,
+            widget.property.bookings(widget.repository),
+            DateTimeRange(start: _arrival, end: _departure),
+            DateTime.now(),
+          );
     return Scaffold(
       appBar: AppBar(title: const Text('Register Walk-in Guest')),
       body: Form(
         key: _form,
+        onChanged: () {
+          if (_paymentReceived) setState(() => _paymentReceived = false);
+        },
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -400,7 +613,19 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
                 onChanged: (value) => setState(() => _room = value),
               ),
               const SizedBox(height: 10),
-              _field(_units, 'Rooms', minimum: 1),
+              if (room?.isPooled == true) ...[
+                _field(_units, 'Rooms', minimum: 1),
+                _field(_roomNumbers, 'Room number(s)'),
+                const Text(
+                  'For multiple rooms, separate the numbers with commas.',
+                ),
+                const SizedBox(height: 8),
+              ] else if (room?.roomNumber case final number?)
+                ListTile(
+                  leading: const Icon(Icons.meeting_room_outlined),
+                  title: Text('Room $number'),
+                  subtitle: const Text('Assigned room'),
+                ),
               _field(_adults, 'Adults', minimum: 1),
               _field(_children, 'Children', minimum: 0),
               for (final (label, value, start) in [
@@ -414,6 +639,7 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
                     final date = await pickOwnerDateTime(context, value);
                     if (date == null || !mounted) return;
                     setState(() {
+                      _paymentReceived = false;
                       if (start) {
                         _arrival = date;
                       } else {
@@ -426,9 +652,7 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
               DropdownButtonFormField<WalkInPayment>(
                 initialValue: _payment,
                 isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Payment arrangement',
-                ),
+                decoration: const InputDecoration(labelText: 'Payment method'),
                 items: [
                   for (final arrangement in WalkInPayment.values)
                     DropdownMenuItem(
@@ -437,11 +661,61 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
                     ),
                 ],
                 onChanged: (value) {
-                  if (value != null) setState(() => _payment = value);
+                  if (value != null) {
+                    setState(() {
+                      _payment = value;
+                      _paymentReceived = false;
+                    });
+                  }
                 },
               ),
-              if (canCheckIn)
+              if (_online) ...[
+                if (widget.property.walkInBankQr case final qr?)
+                  Card(
+                    color: Colors.white,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: SafarPhoto(
+                        qr,
+                        height: 220,
+                        fit: BoxFit.contain,
+                        semanticLabel: 'Scan this bank QR to pay',
+                      ),
+                    ),
+                  ),
+                if (widget.property.walkInAccount.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: SelectableText(
+                      'Account or IBAN\n${widget.property.walkInAccount}',
+                    ),
+                  ),
+                if (!_hasBankDetails)
+                  const ListTile(
+                    title: Text(
+                      'Add the bank QR or account in Account settings to accept online payments.',
+                    ),
+                  ),
+                if (_hasBankDetails)
+                  _field(_transferReference, 'Bank transfer reference'),
+              ],
+              CheckboxListTile(
+                controlAffinity: ListTileControlAffinity.leading,
+                value: _paymentReceived,
+                onChanged: _online && !_hasBankDetails
+                    ? null
+                    : (value) =>
+                          setState(() => _paymentReceived = value ?? false),
+                title: Text(
+                  _online ? 'Bank transfer received' : 'Cash received',
+                ),
+                subtitle: const Text(
+                  'Confirm the full booking amount before reserving the room.',
+                ),
+              ),
+              if (_canCheckInImmediately)
                 CheckboxListTile(
+                  controlAffinity: ListTileControlAffinity.leading,
                   value: _checkIn,
                   title: const Text('Check in immediately'),
                   onChanged: (value) =>
@@ -452,12 +726,18 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
                   title: Text('Total: PKR ${rate * quantity - discount}'),
                   subtitle: Text(
                     '$rate PKR per night · $_nights night(s)'
-                    '${deal == null ? '' : ' · ${deal.title} saves PKR $discount'}',
+                    '${deal == null ? '' : ' · ${deal.title} saves PKR $discount'}'
+                    '${available == null ? '' : '\n$available room(s) available for these dates'}',
                   ),
                 ),
               ),
               FilledButton(
-                onPressed: room == null ? null : _save,
+                onPressed:
+                    room == null ||
+                        !_paymentReceived ||
+                        (_online && !_hasBankDetails)
+                    ? null
+                    : _save,
                 child: const Text('Register Walk-in'),
               ),
             ],
@@ -465,6 +745,13 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
         ),
       ),
     );
+  }
+
+  bool get _canCheckInImmediately {
+    final now = DateTime.now();
+    return _paymentReceived &&
+        DateUtils.isSameDay(_arrival, now) &&
+        _departure.isAfter(now);
   }
 }
 
@@ -487,7 +774,9 @@ class _WalkInSuccess extends StatelessWidget {
         ListTile(
           leading: const Icon(Icons.check_circle_outline),
           title: Text(booking.details!.traveler),
-          subtitle: Text(booking.reference),
+          subtitle: Text(
+            '${booking.reference}\nRoom(s): ${booking.assignedRoomNumbers.join(', ')}',
+          ),
         ),
         FilledButton(
           onPressed: () =>

@@ -19,6 +19,24 @@ class ReceptionDesk {
   bool can(ReceptionPermission permission) =>
       _property.receptionistCan(staffId, permission);
 
+  bool canView(DemoBooking booking) =>
+      can(ReceptionPermission.bookings) &&
+      _property.ownsBooking(booking) &&
+      _property.bookings(_repository).contains(booking);
+
+  int availableFor(DemoBooking booking) {
+    if (!canView(booking) || !can(ReceptionPermission.availability)) return 0;
+    final room = _property.roomFor(booking);
+    return room == null
+        ? 0
+        : _property.availableForStay(
+            room,
+            bookings,
+            booking.dates,
+            DateTime.now(),
+          );
+  }
+
   Receptionist? get employee => can(ReceptionPermission.personalProfile)
       ? _property.receptionist(staffId)
       : null;

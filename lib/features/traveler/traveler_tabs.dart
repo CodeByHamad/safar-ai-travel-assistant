@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../core/widgets/safar_photo.dart';
 import '../bookings/booking_model.dart';
 import '../bookings/booking_pass.dart';
+import '../bookings/stay_booking_actions.dart';
 
 export '../bookings/booking_model.dart';
 
@@ -380,14 +381,21 @@ class _BookingsTabState extends State<BookingsTab> {
                         onPressed: () => _pay(context, booking),
                         child: const Text('Pay Now'),
                       ),
-                    if (booking.status == DemoBookingStatus.pending ||
-                        booking.status == DemoBookingStatus.awaitingPayment)
+                    if (booking.canCancelAt(DateTime.now()))
                       TextButton(
-                        onPressed: () => widget.onStatusChanged(
-                          booking,
-                          DemoBookingStatus.cancelled,
-                        ),
-                        child: const Text('Cancel'),
+                        onPressed: () async {
+                          final confirmed = await confirmBookingCancellation(
+                            context,
+                            booking,
+                          );
+                          if (context.mounted && confirmed == true) {
+                            widget.onStatusChanged(
+                              booking,
+                              DemoBookingStatus.cancelled,
+                            );
+                          }
+                        },
+                        child: const Text('Cancel booking'),
                       ),
                     if (booking.hasDemoTicket)
                       FilledButton.tonal(
@@ -409,6 +417,7 @@ class _BookingsTabState extends State<BookingsTab> {
                       ),
                   ],
                 ),
+                StayExtensionSlips(booking: booking),
                 if (booking.ownerReviewResponse case final response?)
                   ListTile(
                     contentPadding: EdgeInsets.zero,
@@ -584,7 +593,7 @@ void showDemoReceipt(BuildContext context, DemoBooking booking) {
       title: const Text('Demo receipt'),
       content: Text(
         '${booking.reference}\n${booking.service}\n'
-        '${booking.summary(MaterialLocalizations.of(context))}\n\n'
+        '${booking.summary(MaterialLocalizations.of(context), original: true)}\n\n'
         'Simulated amount paid: PKR ${booking.total}',
       ),
       actions: [

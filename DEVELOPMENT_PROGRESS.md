@@ -205,3 +205,43 @@ flutter run -d emulator-5554
 Expected result: Only Amina can open the receptionist dashboard from the three supplied demo accounts. Dashboard queue and inventory counts reflect the shared bookings. Local permission checks are simulated. Stage 4 adapts booking details and request management for the receptionist.
 
 Viva questions: How does the app check property membership on an already open screen? Why is the receptionist operations API narrower than the owner repository?
+
+## Receptionist frontend — Stage 4
+
+- `reception_shell.dart` adds searchable booking queues and filters for room, status, source, payment, and overlapping stay dates. Booking cards open details with the selected guest, stay dates, and operational status.
+- `owner_bookings.dart` reuses the existing booking detail and timeline for staff. Receptionists can see the quoted price, promotion, policy, and available rooms, and can accept or reject pending requests. A rejection requires a reason. Staff actions update the shared booking and appear in the traveler and owner workflows.
+- `reception_desk.dart` checks live staff membership for booking access and uses the shared availability engine. Accepted requests hold inventory during the demo payment window. The existing booking status checks prevent duplicate decisions. `test/widget_test.dart` exercises the receptionist search and approval flow.
+
+PowerShell verification
+
+```powershell
+flutter analyze --no-pub
+flutter test --no-pub
+flutter run -d emulator-5554
+```
+
+Expected result: In Amina Karim's receptionist demo, select Pending and open a request. Approval changes it to Awaiting payment and displays the payment deadline. Rejection records the supplied reason. Guest contact is available only when the shared booking stores contact data. QR verification and stay actions are Stage 5.
+
+Viva questions: Why is availability checked again at the time of approval? How does one shared booking record keep the traveler, owner, and receptionist views synchronized?
+
+## Premium UI and motion — Stage 1
+
+- `lib/core/theme/safar_theme.dart` refines the Material 3 light and dark palettes, preserves the existing font family, and sets a shared visual hierarchy for headings, cards, buttons, fields, chips, and navigation. These defaults apply to all roles because Safar uses one application theme.
+- `lib/core/theme/safar_tokens.dart` adds shared spacing, corner radii, semantic status colors, and named motion durations and curves. The owner inventory legend now uses semantic colors in both themes. The motion tokens prepare the reusable animated components in Stage 2.
+- The audit identified repetitive card treatments, inconsistent control styling, and different owner and receptionist dashboard layouts. Shared dashboard composition and role-aware motion remain scheduled for later stages.
+
+Verification uses `flutter analyze --no-pub`, `flutter test --no-pub`, and a Pixel 7 preview. The theme upgrade introduces no new packages or booking behavior changes.
+
+### Guest House Owner dashboard redesign
+
+- The owner overview uses the current property photo, a compact operational priorities list, and direct scanner and walk-in actions. The overdue and pending alerts open their corresponding booking queues.
+- A reduced-motion-aware occupancy ring and labelled inventory bar use the existing room counts. Today’s horizontal schedule opens individual booking details. Monthly performance links to the existing report, with campaigns and recent activity lower on the screen.
+- The new composition is applied to the owner dashboard.
+
+### Role navigation update
+
+The standalone Receptionist interface and the demo role switch were removed. Safar opens the Traveler and Guest House Owner interfaces. Owners still manage receptionists under **More → Staff management**, and staff permission checks and booking attribution remain available in the shared logic.
+
+### Individual room setup
+
+The first save under **Guest House Owner → More → Property profile → Edit Business Profile** asks for the total number of guest rooms and opens **Room setup**. The setup counts individual rooms and uses the existing editor for room number, photos, description, amenities, and nightly rate. The seeded shared room pools remain separate demo inventory. Individual room listings use the same booking and availability model as walk-ins and online reservations. Live backend storage and migration of demo inventory are deferred until the frontend is complete.

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../bookings/booking_model.dart';
+import '../bookings/stay_booking_actions.dart';
 import 'owner_demo_data.dart';
 
 class OwnerStayActions extends StatelessWidget {
@@ -13,6 +14,108 @@ class OwnerStayActions extends StatelessWidget {
   final DemoBooking booking;
   final DemoProperty property;
   final DemoBookingRepository repository;
+
+  Future<void> _extend(BuildContext context) async {
+    final checkout = booking.dates.end;
+    final form = GlobalKey<FormState>();
+    var nights = 1;
+    final extra = await showDialog<int>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setState) {
+          final rooms = booking.details!.inventoryUnits;
+          final valid = nights >= 1 && nights <= 365;
+          final newCheckout = valid ? booking.extensionDates(nights).end : null;
+          return AlertDialog(
+            scrollable: true,
+            title: const Text('Extend stay'),
+            content: Form(
+              key: form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextFormField(
+                    initialValue: '1',
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Extra nights',
+                    ),
+                    onChanged: (value) => setState(
+                      () => nights = int.tryParse(value.trim()) ?? 0,
+                    ),
+                    validator: (_) => valid ? null : 'Enter 1 to 365 nights',
+                  ),
+                  if (newCheckout != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'New checkout: ${MaterialLocalizations.of(context).formatMediumDate(newCheckout)} at ${TimeOfDay.fromDateTime(newCheckout).format(context)}',
+                    ),
+                    Text('PKR ${booking.unitPrice} per room per extra night'),
+                    Text(
+                      'Extra stay fee: PKR ${nights * rooms * booking.unitPrice}',
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Keep checkout'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (form.currentState!.validate()) {
+                    Navigator.pop(context, nights);
+                  }
+                },
+                child: const Text('Confirm extension'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!context.mounted || extra == null) return;
+    final room = property.roomFor(booking);
+    final otherBookings = property
+        .bookings(repository)
+        .where((item) => !identical(item, booking));
+    final slip = repository.extendStay(
+      booking,
+      nights: extra,
+      expectedCheckout: checkout,
+      hasAvailability: (period) =>
+          property.ownsBooking(booking) &&
+          room != null &&
+          property.roomNumbersAvailable(
+            room,
+            property.roomNumbersFor(booking),
+            otherBookings,
+            period,
+            DateTime.now(),
+          ) &&
+          property.availableForStay(
+                room,
+                otherBookings,
+                period,
+                DateTime.now(),
+              ) >=
+              booking.details!.inventoryUnits,
+    );
+    if (slip != null) {
+      showStayExtensionSlip(context, booking, slip);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Could not extend this stay. Check the booking status, checkout date, and room availability.',
+          ),
+        ),
+      );
+    }
+  }
 
   Future<void> _confirm(BuildContext context, {required bool checkout}) async {
     final form = GlobalKey<FormState>();
@@ -111,51 +214,52 @@ class OwnerStayActions extends StatelessWidget {
   Widget build(BuildContext context) {
     if (booking.status == DemoBookingStatus.ongoing &&
         booking.checkedInAt != null) {
-      return FilledButton.icon(
-        onPressed: () => _confirm(context, checkout: true),
-        icon: const Icon(Icons.logout),
-        label: const Text('Check Out'),
+      return Wrap(
+        spacing: 8,
+        children: [
+          FilledButton.icon(
+            onPressed: () => _confirm(context, checkout: true),
+            icon: const Icon(Icons.logout),
+            label: const Text('Check Out'),
+          ),
+          OutlinedButton.icon(
+            onPressed: () => _extend(context),
+            icon: const Icon(Icons.more_time),
+            label: const Text('Extend stay'),
+          ),
+        ],
       );
     }
     if (booking.status != DemoBookingStatus.confirmed) {
       return const SizedBox.shrink();
     }
     if (booking.paidAt != null) {
-      return FilledButton.icon(
-        onPressed: () => _confirm(context, checkout: false),
-        icon: const Icon(Icons.login),
-        label: const Text('Check In'),
+      return Wrap(
+        spacing: 8,
+        children: [
+          FilledButton.icon(
+            onPressed: () => _confirm(context, checkout: false),
+            icon: const Icon(Icons.login),
+            label: const Text('Check In'),
+          ),
+          if (booking.canCancelAt(DateTime.now()))
+            TextButton(
+              onPressed: () async {
+                final confirmed = await confirmBookingCancellation(
+                  context,
+                  booking,
+                );
+                if (context.mounted &&
+                    confirmed == true &&
+                    property.ownsBooking(booking)) {
+                  repository.updateStatus(booking, DemoBookingStatus.cancelled);
+                }
+              },
+              child: const Text('Cancel booking'),
+            ),
+        ],
       );
     }
-    if (booking.source != DemoBookingSource.walkIn) {
-      return const SizedBox.shrink();
-    }
-    return OutlinedButton(
-      onPressed: () async {
-        final received = await showDialog<bool>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Record cash received?'),
-            content: Text(
-              'Confirm cash received at the property for PKR ${booking.total}.',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('Record Cash'),
-              ),
-            ],
-          ),
-        );
-        if (context.mounted && received == true) {
-          repository.recordWalkInCash(booking);
-        }
-      },
-      child: const Text('Record cash payment'),
-    );
+    return const SizedBox.shrink();
   }
 }

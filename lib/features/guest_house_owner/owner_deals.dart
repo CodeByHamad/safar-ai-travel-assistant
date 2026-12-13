@@ -1,20 +1,34 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/theme/safar_tokens.dart';
 import '../../core/widgets/safar_photo.dart';
 import '../bookings/booking_model.dart';
 import 'owner_demo_data.dart';
 import 'owner_front_desk.dart';
 import 'property_deal.dart';
 
+String _dealStatus(DemoProperty property, PropertyDeal deal, DateTime now) =>
+    property.isDealEnded(deal.id)
+    ? 'Ended'
+    : !deal.published
+    ? 'Draft'
+    : !now.isBefore(deal.end)
+    ? 'Expired'
+    : now.isBefore(deal.start)
+    ? 'Scheduled'
+    : 'Active';
+
 class OwnerDeals extends StatefulWidget {
   const OwnerDeals({
     super.key,
     required this.property,
     required this.repository,
+    this.activeOnly = false,
   });
   final DemoProperty property;
   final DemoBookingRepository repository;
+  final bool activeOnly;
 
   @override
   State<OwnerDeals> createState() => _OwnerDealsState();
@@ -22,13 +36,6 @@ class OwnerDeals extends StatefulWidget {
 
 class _OwnerDealsState extends State<OwnerDeals> {
   String _filter = 'All';
-  String status(PropertyDeal deal, DateTime now) => !deal.published
-      ? 'Draft'
-      : !now.isBefore(deal.end)
-      ? 'Expired'
-      : now.isBefore(deal.start)
-      ? 'Scheduled'
-      : 'Active';
 
   void _edit([PropertyDeal? deal]) => Navigator.push<void>(
     context,
@@ -38,111 +45,88 @@ class _OwnerDealsState extends State<OwnerDeals> {
     ),
   );
 
-  Future<void> _details(PropertyDeal deal) async {
-    final records = widget.property
-        .bookings(widget.repository)
-        .where((booking) => booking.details?.promotionId == deal.id)
-        .toList();
-    final paid = records.where((booking) => booking.paidAt != null);
-    final edit = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(deal.title),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(deal.description),
-              Text(
-                '${ownerDateTime(context, deal.start)} – ${ownerDateTime(context, deal.end)}',
-              ),
-              Text(
-                'Minimum ${deal.minNights} night(s) and ${deal.minRooms} room(s)',
-              ),
-              if (deal.terms.isNotEmpty) Text(deal.terms),
-              const SizedBox(height: 12),
-              Text('${records.length} requests · ${paid.length} paid'),
-              Text(
-                'Guest savings on paid bookings: PKR ${paid.fold(0, (sum, booking) => sum + booking.discount)}',
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Edit Deal'),
-          ),
-        ],
-      ),
-    );
-    if (mounted && edit == true) _edit(deal);
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.property, widget.repository]),
     builder: (context, child) {
       final now = DateTime.now();
-      final deals = widget.property.campaigns.where(
-        (deal) => _filter == 'All' || status(deal, now) == _filter,
-      );
+      final deals = widget.activeOnly
+          ? widget.property.publishedDeals(now)
+          : widget.property.campaigns.where(
+              (deal) =>
+                  _filter == 'All' ||
+                  _dealStatus(widget.property, deal, now) == _filter,
+            );
       return ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Seasonal deals', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          FilledButton.icon(
-            onPressed: () => _edit(),
-            icon: const Icon(Icons.add),
-            label: const Text('Create Deal'),
-          ),
-          Wrap(
-            spacing: 6,
-            children: [
-              for (final filter in [
-                'All',
-                'Active',
-                'Scheduled',
-                'Expired',
-                'Draft',
-              ])
-                ChoiceChip(
-                  label: Text(filter),
-                  selected: filter == _filter,
-                  onSelected: (_) => setState(() => _filter = filter),
-                ),
-            ],
-          ),
+          if (!widget.activeOnly) ...[
+            Text(
+              'Seasonal deals',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: () => _edit(),
+              icon: const Icon(Icons.add),
+              label: const Text('Create Deal'),
+            ),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final filter in [
+                  'All',
+                  'Active',
+                  'Scheduled',
+                  'Expired',
+                  'Ended',
+                  'Draft',
+                ])
+                  ChoiceChip(
+                    label: Text(filter),
+                    selected: filter == _filter,
+                    onSelected: (_) => setState(() => _filter = filter),
+                  ),
+              ],
+            ),
+          ],
           if (deals.isEmpty)
-            const ListTile(title: Text('No deals in this category')),
+            ListTile(
+              title: Text(
+                widget.activeOnly
+                    ? 'No active campaigns'
+                    : 'No deals in this category',
+              ),
+            ),
           for (final deal in deals)
             Card.outlined(
               clipBehavior: Clip.antiAlias,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SafarPhoto(deal.image, height: 120),
-                  ListTile(
-                    title: Text(deal.title),
-                    subtitle: Text(
-                      '${status(deal, now)} · ${deal.description}',
+              child: InkWell(
+                onTap: () => openOwnerDealDetails(
+                  context,
+                  widget.property,
+                  widget.repository,
+                  deal,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SafarPhoto(deal.image, height: 120),
+                    ListTile(
+                      title: Text(deal.title),
+                      subtitle: Text(
+                        '${_dealStatus(widget.property, deal, now)} · ${deal.description}',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
                     ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _details(deal),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    child: Text(
-                      '${widget.property.bookings(widget.repository).where((booking) => booking.details?.promotionId == deal.id).length} requests using this deal',
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: Text(
+                        '${widget.property.bookings(widget.repository).where((booking) => booking.details?.promotionId == deal.id).length} requests using this deal',
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
         ],
@@ -282,252 +266,353 @@ class _DealEditorState extends State<_DealEditor> {
     bool number = false,
     bool optional = false,
     int? max,
-  }) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: TextFormField(
-      controller: controller,
-      keyboardType: number ? TextInputType.number : TextInputType.text,
-      decoration: InputDecoration(
-        labelText: label,
-        border: const OutlineInputBorder(),
+    String? suffix,
+    int maxLines = 1,
+  }) => TextFormField(
+    controller: controller,
+    keyboardType: number
+        ? TextInputType.number
+        : maxLines > 1
+        ? TextInputType.multiline
+        : TextInputType.text,
+    minLines: maxLines > 1 ? 2 : 1,
+    maxLines: maxLines,
+    decoration: InputDecoration(
+      labelText: label,
+      suffixText: suffix,
+      alignLabelWithHint: maxLines > 1,
+    ),
+    onChanged: (_) => setState(() {}),
+    validator: (value) {
+      final input = (value ?? '').trim();
+      if (optional && input.isEmpty) return null;
+      if (!number) return input.isEmpty ? 'Required' : null;
+      final parsed = int.tryParse(input);
+      return parsed == null || parsed < 1 || (max != null && parsed > max)
+          ? 'Enter a valid amount'
+          : null;
+    },
+  );
+
+  Future<void> _pickCampaignDate(bool isStart) async {
+    final next = await pickOwnerDateTime(context, isStart ? _start : _end);
+    if (!mounted || next == null) return;
+    setState(() {
+      if (isStart) {
+        _start = next;
+      } else {
+        _end = next;
+      }
+    });
+  }
+
+  Future<void> _pickStayDates() async {
+    final now = DateTime.now();
+    final range = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(now.year - 1),
+      lastDate: DateTime(now.year + 2, 12, 31),
+      initialDateRange: _stay,
+    );
+    if (mounted && range != null) setState(() => _stay = range);
+  }
+
+  void _showPreview(PropertyDeal deal) => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(deal.title.isEmpty ? 'Offer Preview' : deal.title),
+      content: SingleChildScrollView(
+        child: Text(
+          [
+            if (deal.description.isNotEmpty) deal.description,
+            'Minimum ${deal.minNights} night(s) and ${deal.minRooms} room(s)',
+            if (deal.terms.isNotEmpty) deal.terms,
+          ].join('\n\n'),
+        ),
       ),
-      onChanged: (_) => setState(() {}),
-      validator: (value) {
-        final input = (value ?? '').trim();
-        if (optional && input.isEmpty) return null;
-        if (!number) return input.isEmpty ? 'Required' : null;
-        final parsed = int.tryParse(input);
-        return parsed == null || parsed < 1 || (max != null && parsed > max)
-            ? 'Enter a valid amount'
-            : null;
-      },
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
     ),
   );
 
   @override
   Widget build(BuildContext context) {
     final deal = _deal(false);
-    final room = widget.property.activeRooms
+    final activeRooms = widget.property.activeRooms.toList();
+    final room = activeRooms
         .where((room) => _rooms.isEmpty || _rooms.contains(room.id))
         .firstOrNull;
     final savings = room == null ? 0 : dealSavings(deal, room.rate, 1);
     final date = MaterialLocalizations.of(context);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final percentage = _kind == DealDiscount.percent;
+    final existing = widget.existing;
+    final isLive =
+        existing != null &&
+        widget.property.canEndDeal(existing, DateTime.now());
+    final banners = {
+      'baltit': 'Baltit Fort',
+      'guest_exterior': 'Guest house',
+      'guest_terrace': 'Valley terrace',
+    };
+    banners.putIfAbsent(_image, () => 'Selected photo');
+
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.existing == null ? 'Create Deal' : 'Edit Deal'),
+        title: Text(existing == null ? 'Create Deal' : 'Edit Deal'),
       ),
       body: Form(
         key: _form,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _field('Campaign title', _title),
-              _field('Description', _description),
-              DropdownButtonFormField<String>(
-                key: ValueKey(_image),
-                initialValue: _image,
-                decoration: const InputDecoration(
-                  labelText: 'Banner photograph',
-                ),
-                items: [
-                  const DropdownMenuItem(
-                    value: 'baltit',
-                    child: Text('Baltit Fort'),
-                  ),
-                  const DropdownMenuItem(
-                    value: 'guest_exterior',
-                    child: Text('Guest house'),
-                  ),
-                  const DropdownMenuItem(
-                    value: 'guest_terrace',
-                    child: Text('Valley terrace'),
-                  ),
-                  if (_image.startsWith('/'))
-                    DropdownMenuItem(
-                      value: _image,
-                      child: const Text('Selected photo'),
-                    ),
-                ],
-                onChanged: (value) => setState(() => _image = value ?? _image),
-              ),
-              OutlinedButton.icon(
-                onPressed: _picking ? null : _pickBanner,
-                icon: const Icon(Icons.photo_library_outlined),
-                label: const Text('Choose Banner Photo'),
-              ),
-              const SizedBox(height: 10),
-              const Text('Eligible rooms · leave empty for all active rooms'),
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final room in widget.property.activeRooms)
-                    FilterChip(
-                      label: Text(room.name),
-                      selected: _rooms.contains(room.id),
-                      onSelected: (selected) => setState(() {
-                        if (selected) {
-                          _rooms.add(room.id);
-                        } else {
-                          _rooms.remove(room.id);
-                        }
-                      }),
-                    ),
-                ],
-              ),
-              DropdownButtonFormField<DealDiscount>(
-                initialValue: _kind,
-                decoration: const InputDecoration(labelText: 'Discount type'),
-                items: const [
-                  DropdownMenuItem(
-                    value: DealDiscount.percent,
-                    child: Text('Percentage'),
-                  ),
-                  DropdownMenuItem(
-                    value: DealDiscount.fixed,
-                    child: Text('Fixed PKR per room-night'),
-                  ),
-                ],
-                onChanged: (value) => setState(() => _kind = value ?? _kind),
-              ),
-              const SizedBox(height: 10),
-              _field(
-                'Discount value',
-                _value,
-                number: true,
-                max: _kind == DealDiscount.percent ? 100 : null,
-              ),
-              for (final (label, at, isStart) in [
-                ('Starts', _start, true),
-                ('Expires', _end, false),
-              ])
-                OutlinedButton(
-                  onPressed: () async {
-                    final next = await pickOwnerDateTime(context, at);
-                    if (!mounted || next == null) return;
-                    setState(() {
-                      if (isStart) {
-                        _start = next;
-                      } else {
-                        _end = next;
-                      }
-                    });
-                  },
-                  child: Text('$label: ${ownerDateTime(context, at)}'),
-                ),
-              OutlinedButton(
-                onPressed: () async {
-                  final now = DateTime.now();
-                  final range = await showDateRangePicker(
-                    context: context,
-                    firstDate: DateTime(now.year - 1),
-                    lastDate: DateTime(now.year + 2, 12, 31),
-                    initialDateRange: _stay,
-                  );
-                  if (mounted && range != null) setState(() => _stay = range);
-                },
-                child: Text(
-                  _stay == null
-                      ? 'Choose eligible stay dates (optional)'
-                      : '${date.formatShortDate(_stay!.start)} – ${date.formatShortDate(_stay!.end)}',
-                ),
-              ),
-              if (_stay != null)
-                TextButton(
-                  onPressed: () => setState(() => _stay = null),
-                  child: const Text('Clear stay dates'),
-                ),
-              _field('Minimum nights', _nights, number: true),
-              _field('Minimum rooms', _units, number: true),
-              _field(
-                'Redemption limit (optional)',
-                _limit,
-                number: true,
-                optional: true,
-              ),
-              _field('Terms (optional)', _terms, optional: true),
-              Card.outlined(
+              Card(
                 clipBehavior: Clip.antiAlias,
+                color: colors.surfaceContainerLow,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SafarPhoto(_image, height: 110),
-                    ListTile(
-                      title: Text(
-                        deal.title.isEmpty ? 'Offer preview' : deal.title,
-                      ),
-                      subtitle: Text(
-                        '${room?.name ?? 'No eligible room'}'
-                        '\n${date.formatMediumDate(_start)} – ${date.formatMediumDate(_end)}',
-                      ),
-                      trailing: Chip(
-                        label: Text(
-                          _kind == DealDiscount.percent
-                              ? '${deal.value}% off'
-                              : 'PKR ${deal.value} off',
-                        ),
-                      ),
-                    ),
-                    if (room != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Wrap(
-                          spacing: 10,
-                          children: [
-                            Text(
-                              'PKR ${room.rate}',
-                              style: const TextStyle(
-                                decoration: TextDecoration.lineThrough,
-                              ),
-                            ),
-                            Text(
-                              'PKR ${room.rate - savings} · Save PKR $savings',
-                            ),
-                          ],
-                        ),
-                      ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () => showDialog<void>(
-                          context: context,
-                          builder: (context) => AlertDialog(
-                            title: Text(
-                              deal.title.isEmpty ? 'Offer Preview' : deal.title,
-                            ),
-                            content: Text(
-                              [
-                                if (deal.description.isNotEmpty)
-                                  deal.description,
-                                'Minimum ${deal.minNights} night(s) and ${deal.minRooms} room(s)',
-                                if (deal.terms.isNotEmpty) deal.terms,
-                              ].join('\n\n'),
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(context),
-                                child: const Text('Close'),
-                              ),
-                            ],
+                    Stack(
+                      children: [
+                        SafarPhoto(_image, width: double.infinity, height: 176),
+                        Positioned(
+                          left: 12,
+                          top: 12,
+                          child: Chip(
+                            avatar: const Icon(Icons.visibility_outlined),
+                            label: const Text('Live preview'),
+                            backgroundColor: colors.surface,
+                            side: BorderSide.none,
                           ),
                         ),
-                        child: const Text('View Offer'),
+                        Positioned(
+                          right: 12,
+                          bottom: 12,
+                          child: FilledButton.tonalIcon(
+                            onPressed: _picking ? null : _pickBanner,
+                            icon: _picking
+                                ? const SizedBox.square(
+                                    dimension: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.photo_camera_outlined),
+                            label: const Text('Change photo'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            deal.title.isEmpty
+                                ? 'Your campaign title'
+                                : deal.title,
+                            style: theme.textTheme.titleLarge,
+                          ),
+                          if (deal.description.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              deal.description,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Chip(
+                                label: Text(
+                                  percentage
+                                      ? '${deal.value}% off'
+                                      : 'PKR ${deal.value} off',
+                                ),
+                                backgroundColor: colors.primaryContainer,
+                                side: BorderSide.none,
+                              ),
+                              if (room != null) ...[
+                                Text(
+                                  'PKR ${room.rate}',
+                                  style: TextStyle(
+                                    color: colors.onSurfaceVariant,
+                                    decoration: TextDecoration.lineThrough,
+                                  ),
+                                ),
+                                Text(
+                                  'PKR ${room.rate - savings} / night',
+                                  style: theme.textTheme.titleSmall,
+                                ),
+                              ],
+                            ],
+                          ),
+                          if (room != null)
+                            Text(room.name, style: theme.textTheme.bodySmall),
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: TextButton.icon(
+                              onPressed: () => _showPreview(deal),
+                              icon: const Icon(Icons.open_in_new, size: 16),
+                              label: const Text('View Offer'),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
               ),
-              Wrap(
-                spacing: 8,
+              _DealSection(
+                title: 'Campaign details',
+                icon: Icons.edit_note_rounded,
                 children: [
-                  OutlinedButton(
-                    onPressed: () => _save(false),
-                    child: const Text('Save Draft'),
+                  _field('Campaign title', _title),
+                  _field('Description', _description, maxLines: 4),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey(_image),
+                    initialValue: _image,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Banner photograph',
+                      prefixIcon: Icon(Icons.image_outlined),
+                    ),
+                    items: [
+                      for (final entry in banners.entries)
+                        DropdownMenuItem(
+                          value: entry.key,
+                          child: Text(entry.value),
+                        ),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => _image = value ?? _image),
                   ),
-                  FilledButton(
-                    onPressed: () => _save(true),
-                    child: const Text('Publish Deal'),
+                ],
+              ),
+              _DealSection(
+                title: 'Discount',
+                icon: Icons.percent_rounded,
+                children: [
+                  SegmentedButton<DealDiscount>(
+                    segments: const [
+                      ButtonSegment(
+                        value: DealDiscount.percent,
+                        label: Text('Percentage'),
+                      ),
+                      ButtonSegment(
+                        value: DealDiscount.fixed,
+                        label: Text('Fixed PKR'),
+                      ),
+                    ],
+                    selected: {_kind},
+                    showSelectedIcon: false,
+                    onSelectionChanged: (value) =>
+                        setState(() => _kind = value.single),
+                  ),
+                  _field(
+                    'Discount value',
+                    _value,
+                    number: true,
+                    max: percentage ? 100 : null,
+                    suffix: percentage ? '%' : 'PKR per room-night',
+                  ),
+                ],
+              ),
+              _DealSection(
+                title: 'Campaign schedule',
+                icon: Icons.calendar_month_outlined,
+                children: [
+                  for (final (label, at, isStart) in [
+                    ('Starts', _start, true),
+                    ('Expires', _end, false),
+                  ])
+                    _DealDateControl(
+                      label: label,
+                      value: ownerDateTime(context, at),
+                      onTap: () => _pickCampaignDate(isStart),
+                    ),
+                  if (!_end.isAfter(_start))
+                    Text(
+                      'The expiry must be after the start.',
+                      style: TextStyle(color: colors.error),
+                    ),
+                  _DealDateControl(
+                    label: 'Eligible stay dates',
+                    value: _stay == null
+                        ? 'Any stay dates'
+                        : '${date.formatShortDate(_stay!.start)} – ${date.formatShortDate(_stay!.end)}',
+                    onTap: _pickStayDates,
+                  ),
+                  if (_stay != null)
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: TextButton(
+                        onPressed: () => setState(() => _stay = null),
+                        child: const Text('Clear stay dates'),
+                      ),
+                    ),
+                ],
+              ),
+              _DealSection(
+                title: 'Booking eligibility',
+                icon: Icons.meeting_room_outlined,
+                children: [
+                  Text('Eligible rooms', style: theme.textTheme.titleSmall),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      FilterChip(
+                        label: const Text('All active rooms'),
+                        selected: _rooms.isEmpty,
+                        onSelected: (_) => setState(_rooms.clear),
+                      ),
+                      for (final room in activeRooms)
+                        FilterChip(
+                          label: Text(room.name),
+                          selected: _rooms.contains(room.id),
+                          onSelected: (selected) => setState(() {
+                            if (selected) {
+                              _rooms.add(room.id);
+                            } else {
+                              _rooms.remove(room.id);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                  _field('Minimum nights', _nights, number: true),
+                  _field('Minimum rooms', _units, number: true),
+                  _field(
+                    'Redemption limit (optional)',
+                    _limit,
+                    number: true,
+                    optional: true,
+                  ),
+                ],
+              ),
+              _DealSection(
+                title: 'Terms and conditions',
+                icon: Icons.receipt_long_outlined,
+                children: [
+                  _field(
+                    'Terms (optional)',
+                    _terms,
+                    optional: true,
+                    maxLines: 5,
                   ),
                 ],
               ),
@@ -535,6 +620,520 @@ class _DealEditorState extends State<_DealEditor> {
           ),
         ),
       ),
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: OverflowBar(
+          spacing: 10,
+          overflowSpacing: 8,
+          alignment: MainAxisAlignment.end,
+          overflowAlignment: OverflowBarAlignment.end,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _picking ? null : () => _save(false),
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('Save Draft'),
+            ),
+            FilledButton.icon(
+              onPressed: _picking ? null : () => _save(true),
+              icon: const Icon(Icons.check_rounded),
+              label: Text(isLive ? 'Save Changes' : 'Publish Deal'),
+            ),
+          ],
+        ),
+      ),
     );
+  }
+}
+
+class _DealSection extends StatelessWidget {
+  const _DealSection({
+    required this.title,
+    required this.icon,
+    required this.children,
+  });
+
+  final String title;
+  final IconData icon;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Card.outlined(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 19,
+                    backgroundColor: colors.primaryContainer,
+                    foregroundColor: colors.onPrimaryContainer,
+                    child: Icon(icon, size: 20),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(title, style: theme.textTheme.titleMedium),
+                  ),
+                ],
+              ),
+              for (final child in children) ...[
+                const SizedBox(height: 12),
+                child,
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DealDateControl extends StatelessWidget {
+  const _DealDateControl({
+    required this.label,
+    required this.value,
+    required this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        leading: Icon(Icons.event_outlined, color: colors.primary),
+        title: Text(label),
+        subtitle: Text(value),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+Future<void> openOwnerDealDetails(
+  BuildContext context,
+  DemoProperty property,
+  DemoBookingRepository repository,
+  PropertyDeal deal,
+) => Navigator.push<void>(
+  context,
+  MaterialPageRoute(
+    builder: (context) => ListenableBuilder(
+      listenable: Listenable.merge([property, repository]),
+      builder: (context, child) {
+        final current = property.campaigns.firstWhere(
+          (entry) => entry.id == deal.id,
+        );
+        final now = DateTime.now();
+        final colors = Theme.of(context).colorScheme;
+        final date = MaterialLocalizations.of(context);
+        final records = property
+            .bookings(repository)
+            .where((booking) => booking.details?.promotionId == current.id)
+            .toList();
+        final paid = records
+            .where((booking) => booking.paidAt != null)
+            .toList();
+        final roomNames = {
+          for (final room in property.rooms) room.id: room.name,
+        };
+        final discount = current.kind == DealDiscount.percent
+            ? '${date.formatDecimal(current.value)}% off'
+            : 'PKR ${date.formatDecimal(current.value)} off';
+        final savings = paid.fold(0, (sum, booking) => sum + booking.discount);
+
+        return Scaffold(
+          appBar: AppBar(title: const Text('Deal Details')),
+          body: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            children: [
+              _DealHero(
+                deal: current,
+                status: _dealStatus(property, current, now),
+                discount: discount,
+              ),
+              _DealSection(
+                title: 'Booking activity',
+                icon: Icons.insights_outlined,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: _DealMetric(
+                          label: 'Booking requests',
+                          value: date.formatDecimal(records.length),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _DealMetric(
+                          label: 'Paid bookings',
+                          value: date.formatDecimal(paid.length),
+                        ),
+                      ),
+                    ],
+                  ),
+                  _DealMetric(
+                    label: 'Guest savings on paid bookings',
+                    value: 'PKR ${date.formatDecimal(savings)}',
+                  ),
+                ],
+              ),
+              _DealSection(
+                title: 'Campaign schedule',
+                icon: Icons.calendar_month_outlined,
+                children: [
+                  _DealFact(
+                    label: 'Starts',
+                    value: ownerDateTime(context, current.start),
+                    icon: Icons.event_available_outlined,
+                  ),
+                  _DealFact(
+                    label: 'Expires',
+                    value: ownerDateTime(context, current.end),
+                    icon: Icons.event_busy_outlined,
+                  ),
+                  _DealFact(
+                    label: 'Eligible stay dates',
+                    value: current.stayStart == null || current.stayEnd == null
+                        ? 'Any stay dates'
+                        : '${date.formatMediumDate(current.stayStart!)} – ${date.formatMediumDate(current.stayEnd!)}',
+                    icon: Icons.nights_stay_outlined,
+                  ),
+                ],
+              ),
+              _DealSection(
+                title: 'Booking eligibility',
+                icon: Icons.meeting_room_outlined,
+                children: [
+                  _DealFact(
+                    label: 'Eligible rooms',
+                    value: current.roomIds.isEmpty
+                        ? 'All active rooms'
+                        : current.roomIds
+                              .map((id) => roomNames[id] ?? id)
+                              .join(', '),
+                    icon: Icons.bed_outlined,
+                  ),
+                  _DealFact(
+                    label: 'Minimum stay',
+                    value:
+                        '${current.minNights} ${current.minNights == 1 ? 'night' : 'nights'} · ${current.minRooms} ${current.minRooms == 1 ? 'room' : 'rooms'}',
+                    icon: Icons.checklist_rounded,
+                  ),
+                  _DealFact(
+                    label: 'Redemption limit',
+                    value: current.limit?.toString() ?? 'Unlimited',
+                    icon: Icons.confirmation_number_outlined,
+                  ),
+                ],
+              ),
+              if (current.terms.isNotEmpty)
+                _DealSection(
+                  title: 'Terms and conditions',
+                  icon: Icons.receipt_long_outlined,
+                  children: [Text(current.terms)],
+                ),
+            ],
+          ),
+          bottomNavigationBar: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: SafeArea(
+              top: false,
+              child: Material(
+                color: colors.surfaceContainerLow,
+                elevation: 4,
+                shadowColor: colors.shadow.withValues(alpha: .22),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(SafarCorners.feature),
+                  side: BorderSide(color: colors.outlineVariant),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: OverflowBar(
+                    alignment: MainAxisAlignment.spaceEvenly,
+                    spacing: 8,
+                    overflowSpacing: 6,
+                    overflowAlignment: OverflowBarAlignment.center,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: () => Navigator.push<void>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => _DealEditor(
+                              property: property,
+                              existing: current,
+                            ),
+                          ),
+                        ),
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Edit Deal'),
+                      ),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: colors.error,
+                        ),
+                        onPressed: property.canEndDeal(current, now)
+                            ? () => _confirmEndDeal(context, property, current)
+                            : null,
+                        icon: const Icon(Icons.stop_circle_outlined),
+                        label: Text(
+                          property.isDealEnded(current.id)
+                              ? 'Deal Ended'
+                              : 'End Deal',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  ),
+);
+
+class _DealHero extends StatelessWidget {
+  const _DealHero({
+    required this.deal,
+    required this.status,
+    required this.discount,
+  });
+
+  final PropertyDeal deal;
+  final String status;
+  final String discount;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final (statusIcon, statusColor, statusBackground) = switch (status) {
+      'Active' => (
+        Icons.check_circle_outline,
+        colors.onPrimaryContainer,
+        colors.primaryContainer,
+      ),
+      'Scheduled' => (
+        Icons.schedule,
+        colors.onTertiaryContainer,
+        colors.tertiaryContainer,
+      ),
+      'Ended' || 'Expired' => (
+        Icons.stop_circle_outlined,
+        colors.onSurfaceVariant,
+        colors.surfaceContainerHigh,
+      ),
+      _ => (Icons.edit_note, colors.onSurface, colors.surface),
+    };
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(SafarCorners.feature),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: ColoredBox(
+              color: colors.surfaceContainerHigh,
+              child: SafarPhoto(deal.image),
+            ),
+          ),
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x33000000),
+                    Color(0x66000000),
+                    Color(0xED000000),
+                  ],
+                  stops: [0, .42, 1],
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    Chip(
+                      avatar: Icon(statusIcon, color: statusColor, size: 17),
+                      label: Text(status),
+                      labelStyle: TextStyle(color: statusColor),
+                      backgroundColor: statusBackground,
+                      side: BorderSide.none,
+                    ),
+                    Chip(
+                      avatar: Icon(
+                        Icons.local_offer_outlined,
+                        color: colors.onPrimary,
+                        size: 17,
+                      ),
+                      label: Text(discount),
+                      labelStyle: TextStyle(color: colors.onPrimary),
+                      backgroundColor: colors.primary,
+                      side: BorderSide.none,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 82),
+                Text(
+                  deal.title,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (deal.kind == DealDiscount.fixed)
+                  const Text(
+                    'Fixed discount per room per night',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                if (deal.description.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    deal.description,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DealMetric extends StatelessWidget {
+  const _DealMetric({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        borderRadius: BorderRadius.circular(SafarCorners.control),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: theme.textTheme.titleLarge?.copyWith(
+              color: colors.onPrimaryContainer,
+            ),
+          ),
+          Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: colors.onPrimaryContainer,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DealFact extends StatelessWidget {
+  const _DealFact({
+    required this.label,
+    required this.value,
+    required this.icon,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 20, color: colors.primary),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: theme.textTheme.labelLarge),
+              Text(
+                value,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> _confirmEndDeal(
+  BuildContext context,
+  DemoProperty property,
+  PropertyDeal deal,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('End this deal?'),
+      content: Text(
+        '${deal.title} will stop appearing to travelers and new bookings will no longer receive the discount. Existing bookings keep their prices.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, false),
+          child: const Text('Keep Deal'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(dialogContext, true),
+          child: const Text('End Deal'),
+        ),
+      ],
+    ),
+  );
+  if (confirmed == true && context.mounted && property.endDeal(deal.id)) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Deal ended.')));
   }
 }

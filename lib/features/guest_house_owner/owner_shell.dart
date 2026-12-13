@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../bookings/booking_model.dart';
-import '../receptionist/reception_picker.dart';
+import '../../core/widgets/safar_logo.dart';
 
 import 'owner_bookings.dart';
 import 'owner_activity.dart';
@@ -39,7 +39,6 @@ class GuestHouseOwnerShell extends StatefulWidget {
     required this.appearance,
     required this.onAppearanceChanged,
     required this.onSwitchToTraveler,
-    required this.onSwitchToReceptionist,
     required this.onSignOut,
   });
 
@@ -49,7 +48,6 @@ class GuestHouseOwnerShell extends StatefulWidget {
   final ThemeMode appearance;
   final ValueChanged<ThemeMode> onAppearanceChanged;
   final VoidCallback onSwitchToTraveler;
-  final ValueChanged<String> onSwitchToReceptionist;
   final VoidCallback onSignOut;
 
   @override
@@ -58,6 +56,8 @@ class GuestHouseOwnerShell extends StatefulWidget {
 
 class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
   _OwnerTab _tab = _OwnerTab.dashboard;
+  int _bookingView = 0;
+  bool _showOverdueBookings = false;
 
   void _open(Widget screen) => Navigator.push<void>(
     context,
@@ -122,11 +122,27 @@ class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
   void _dashboardAction(OwnerDashboardAction action) {
     switch (action) {
       case OwnerDashboardAction.bookings:
-        setState(() => _tab = _OwnerTab.bookings);
+      case OwnerDashboardAction.overdue:
+        setState(() {
+          _bookingView++;
+          _showOverdueBookings = action == OwnerDashboardAction.overdue;
+          _tab = _OwnerTab.bookings;
+        });
       case OwnerDashboardAction.rooms:
         setState(() => _tab = _OwnerTab.rooms);
       case OwnerDashboardAction.deals:
         setState(() => _tab = _OwnerTab.deals);
+      case OwnerDashboardAction.activeCampaigns:
+        _open(
+          Scaffold(
+            appBar: AppBar(title: const Text('Active campaigns')),
+            body: OwnerDeals(
+              property: widget.property,
+              repository: widget.repository,
+              activeOnly: true,
+            ),
+          ),
+        );
       case OwnerDashboardAction.addRoom:
         openRoomEditor(context, widget.property);
       case OwnerDashboardAction.walkIn:
@@ -155,6 +171,13 @@ class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
         _open(_analytics);
       case OwnerDashboardAction.notifications:
         _open(_notifications);
+      case OwnerDashboardAction.activity:
+        _open(
+          OwnerActivity(
+            property: widget.property,
+            repository: widget.repository,
+          ),
+        );
     }
   }
 
@@ -170,16 +193,7 @@ class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
       child: Scaffold(
         appBar: AppBar(
           title: _tab == _OwnerTab.dashboard
-              ? Row(
-                  children: [
-                    Icon(
-                      Icons.terrain,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    const Text('Safar AI'),
-                  ],
-                )
+              ? const SafarBrandCircle(size: 42, color: Color(0xFF0B3F46))
               : Text(_tab.label),
           actions: _tab == _OwnerTab.dashboard
               ? [
@@ -234,6 +248,18 @@ class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
                   DateTime.now(),
                 ),
                 onAction: _dashboardAction,
+                onDeal: (deal) => openOwnerDealDetails(
+                  context,
+                  widget.property,
+                  widget.repository,
+                  deal,
+                ),
+                onBooking: (booking) => openOwnerBookingDetails(
+                  context,
+                  booking,
+                  widget.property,
+                  widget.repository,
+                ),
               ),
             ),
             ListenableBuilder(
@@ -247,6 +273,9 @@ class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
               ),
             ),
             OwnerBookings(
+              onWalkIn: () => _dashboardAction(OwnerDashboardAction.walkIn),
+              key: ValueKey(_bookingView),
+              initialOverdue: _showOverdueBookings,
               property: widget.property,
               repository: widget.repository,
             ),
@@ -260,21 +289,6 @@ class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
                   leading: const Icon(Icons.swap_horiz),
                   title: const Text('Switch to Traveler (demo)'),
                   onTap: widget.onSwitchToTraveler,
-                ),
-              ),
-              Card.outlined(
-                child: ListTile(
-                  leading: const Icon(Icons.badge_outlined),
-                  title: const Text('Switch to Receptionist (demo)'),
-                  onTap: () async {
-                    final staffId = await chooseReceptionist(
-                      context,
-                      widget.property,
-                    );
-                    if (mounted && staffId != null) {
-                      widget.onSwitchToReceptionist(staffId);
-                    }
-                  },
                 ),
               ),
               for (final (icon, title, screen) in [

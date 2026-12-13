@@ -23,6 +23,20 @@ class OwnerActivity extends StatelessWidget {
         final events = <OwnerEvent>[
           ...property.events,
           for (final booking in property.bookings(repository)) ...[
+            if (booking.source == DemoBookingSource.online)
+              (
+                label: 'Booking requested · ${booking.reference}',
+                actor: 'demo-traveler',
+                date: booking.requestedAt,
+                staffId: null,
+              ),
+            if (booking.paidAt case final date?)
+              (
+                label: 'Demo payment received · ${booking.reference}',
+                actor: 'demo-payment',
+                date: date,
+                staffId: null,
+              ),
             if (booking.source == DemoBookingSource.walkIn)
               (
                 label: 'Walk-in registered · ${booking.reference}',

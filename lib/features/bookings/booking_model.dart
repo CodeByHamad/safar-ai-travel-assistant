@@ -25,9 +25,8 @@ enum DemoBookingSource {
 }
 
 enum WalkInPayment {
-  cash('Cash received'),
-  atProperty('Pay at property'),
-  external('Simulated external payment');
+  cash('Cash payment'),
+  online('Online payment');
 
   const WalkInPayment(this.label);
   final String label;
@@ -43,10 +42,18 @@ enum DemoTicketStatus {
   outsideStay,
 }
 
+typedef StayExtension = ({
+  String reference,
+  DateTimeRange dates,
+  int nights,
+  int rooms,
+  int nightlyRate,
+});
+
 class DemoBooking {
   DemoBooking({
     required this.service,
-    required this.dates,
+    required DateTimeRange dates,
     required this.unitPrice,
     required this.quantity,
     required this.unit,
@@ -58,17 +65,35 @@ class DemoBooking {
     this.source = DemoBookingSource.online,
     this.walkInPayment,
     this.guestPhone,
+    this.paymentReference,
+    this.assignedRoomNumbers = const [],
     DemoBookingStatus initialStatus = DemoBookingStatus.pending,
     this.paidAt,
     this.checkedInAt,
     this.checkedOutAt,
     this.paymentDeadline,
     DateTime? requestedAt,
-  }) : _status = initialStatus,
+  }) : originalDates = dates,
+       _status = initialStatus,
        requestedAt = requestedAt ?? DateTime.now();
 
   final String service;
-  final DateTimeRange dates;
+  final DateTimeRange originalDates;
+  final List<StayExtension> _extensions = [];
+  List<StayExtension> get extensions => List.unmodifiable(_extensions);
+  DateTimeRange get dates => _extensions.isEmpty
+      ? originalDates
+      : DateTimeRange(
+          start: originalDates.start,
+          end: _extensions.last.dates.end,
+        );
+
+  DateTimeRange extensionDates(int nights) {
+    final end = dates.end;
+    final newEnd = end.copyWith(day: end.day + nights);
+    return DateTimeRange(start: end, end: newEnd);
+  }
+
   final int unitPrice;
   final int quantity;
   final String unit;
@@ -80,6 +105,8 @@ class DemoBooking {
   final DemoBookingSource source;
   final WalkInPayment? walkInPayment;
   final String? guestPhone;
+  final String? paymentReference;
+  final List<String> assignedRoomNumbers;
   DateTime? paidAt;
   DateTime? checkedInAt;
   DateTime? checkedOutAt;
@@ -105,6 +132,13 @@ class DemoBooking {
   DateTime? get cancelledAt => _cancelledAt;
   String? get rejectionReason => _rejectionReason;
   bool get needsOwnerApproval => details?.service.kind == ReservationKind.stay;
+  bool canCancelAt(DateTime now) =>
+      status == DemoBookingStatus.pending ||
+      status == DemoBookingStatus.awaitingPayment ||
+      (status == DemoBookingStatus.confirmed &&
+          needsOwnerApproval &&
+          checkedInAt == null &&
+          now.isBefore(dates.start));
   bool get hasDemoTicket =>
       needsOwnerApproval &&
       paidAt != null &&
@@ -138,6 +172,8 @@ class DemoBooking {
       DemoBookingStatus.awaitingPayment =>
         next == DemoBookingStatus.confirmed ||
             next == DemoBookingStatus.cancelled,
+      DemoBookingStatus.confirmed =>
+        next == DemoBookingStatus.cancelled && canCancelAt(now),
       _ => false,
     };
     if (valid) {
@@ -152,7 +188,7 @@ class DemoBooking {
     }
   }
 
-  String summary(MaterialLocalizations formatting) {
+  String summary(MaterialLocalizations formatting, {bool original = false}) {
     String dateLabel(DateTime date) {
       final day = formatting.formatShortDate(date);
       if (details == null) return day;
@@ -160,7 +196,8 @@ class DemoBooking {
       return '$day · $time';
     }
 
-    return '${dateLabel(dates.start)} - ${dateLabel(dates.end)}\n${status.label}';
+    final period = original ? originalDates : dates;
+    return '${dateLabel(period.start)} - ${dateLabel(period.end)}\n${status.label}';
   }
 }
 
@@ -261,6 +298,40 @@ class DemoBookingRepository extends ChangeNotifier {
       _scheduleExpiry();
       notifyListeners();
     }
+  }
+
+  StayExtension? extendStay(
+    DemoBooking booking, {
+    required int nights,
+    required DateTime expectedCheckout,
+    required bool Function(DateTimeRange) hasAvailability,
+    DateTime? at,
+  }) {
+    final rooms = booking.details?.inventoryUnits ?? 0;
+    if (!_records.contains(booking) ||
+        !booking.needsOwnerApproval ||
+        booking.status != DemoBookingStatus.ongoing ||
+        booking.checkedInAt == null ||
+        booking.dates.end != expectedCheckout ||
+        rooms < 1 ||
+        nights < 1 ||
+        nights > 365) {
+      return null;
+    }
+    final dates = booking.extensionDates(nights);
+    if (!dates.end.isAfter(at ?? DateTime.now()) || !hasAvailability(dates)) {
+      return null;
+    }
+    final slip = (
+      reference: '${booking.reference}-EXT-${booking._extensions.length + 1}',
+      dates: dates,
+      nights: nights,
+      rooms: rooms,
+      nightlyRate: booking.unitPrice,
+    );
+    booking._extensions.add(slip);
+    notifyListeners();
+    return slip;
   }
 
   bool acceptStay(
@@ -383,11 +454,26 @@ class DemoBookingRepository extends ChangeNotifier {
     return true;
   }
 
-  DemoBooking registerWalkIn(
+  DemoBooking? registerWalkIn(
     ReservationDraft draft, {
     required String phone,
     required WalkInPayment payment,
+    required bool paymentReceived,
+    required List<String> roomNumbers,
+    String? paymentReference,
   }) {
+    final transferReference = paymentReference?.trim() ?? '';
+    final assigned = roomNumbers
+        .map((number) => number.trim().toUpperCase())
+        .toSet();
+    if (!paymentReceived ||
+        assigned.contains('') ||
+        assigned.length != roomNumbers.length ||
+        assigned.length != draft.inventoryUnits ||
+        assigned.isEmpty ||
+        (payment == WalkInPayment.online && transferReference.isEmpty)) {
+      return null;
+    }
     final now = DateTime.now();
     final booking = DemoBooking(
       service: draft.service.name,
@@ -402,24 +488,16 @@ class DemoBookingRepository extends ChangeNotifier {
       source: DemoBookingSource.walkIn,
       guestPhone: phone,
       walkInPayment: payment,
+      assignedRoomNumbers: List.unmodifiable(assigned),
+      paymentReference: payment == WalkInPayment.online
+          ? transferReference
+          : null,
       initialStatus: DemoBookingStatus.confirmed,
-      paidAt: payment == WalkInPayment.atProperty ? null : now,
+      paidAt: now,
     );
     _records.insert(0, booking);
     notifyListeners();
     return booking;
-  }
-
-  bool recordWalkInCash(DemoBooking booking) {
-    if (!_records.contains(booking) ||
-        booking.source != DemoBookingSource.walkIn ||
-        booking.status != DemoBookingStatus.confirmed ||
-        booking.paidAt != null) {
-      return false;
-    }
-    booking.paidAt = DateTime.now();
-    notifyListeners();
-    return true;
   }
 
   bool submitStayReview(DemoBooking booking, int stars, String comment) {

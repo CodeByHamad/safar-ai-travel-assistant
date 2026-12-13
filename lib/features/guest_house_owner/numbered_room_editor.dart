@@ -81,6 +81,15 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
 
   void _save() {
     if (_picking || !_form.currentState!.validate()) return;
+    final roomTotal = widget.property.registeredRoomTotal;
+    if (widget.room == null &&
+        roomTotal != null &&
+        widget.property.numberedRooms.length >= roomTotal) {
+      _message(
+        'Update the total guest rooms in the business profile before adding another room.',
+      );
+      return;
+    }
     if (_amenities.isEmpty) {
       _message('Select at least one amenity.');
       return;
@@ -121,6 +130,7 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
     final border = OutlineInputBorder(borderRadius: BorderRadius.circular(12));
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: 64,
         title: Text(widget.room == null ? 'Add Room' : 'Edit Room'),
       ),
       body: Form(
@@ -130,7 +140,7 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _section('Room details', [
+              _section('Room details', Icons.meeting_room_outlined, [
                 TextFormField(
                   controller: _number,
                   keyboardType: TextInputType.text,
@@ -139,6 +149,7 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
                   maxLength: 20,
                   decoration: InputDecoration(
                     labelText: 'Room number',
+                    prefixIcon: const Icon(Icons.tag),
                     hintText: 'e.g. 204 or A-12',
                     helperText: _pooled
                         ? 'Optional for shared inventory'
@@ -166,6 +177,7 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
                   initialValue: _category,
                   decoration: InputDecoration(
                     labelText: 'Room type',
+                    prefixIcon: const Icon(Icons.bed_outlined),
                     border: border,
                   ),
                   items: [
@@ -184,6 +196,7 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
                   initialValue: _seats,
                   decoration: InputDecoration(
                     labelText: 'Seating capacity',
+                    prefixIcon: const Icon(Icons.groups_outlined),
                     border: border,
                   ),
                   items: [
@@ -216,6 +229,8 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
                   validator: (value) =>
                       (value ?? '').trim().isEmpty ? 'Describe the room' : null,
                 ),
+              ]),
+              _section('Pricing', Icons.payments_outlined, [
                 TextFormField(
                   controller: _price,
                   keyboardType: TextInputType.number,
@@ -232,7 +247,7 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
                   },
                 ),
               ]),
-              _section('Amenities', [
+              _section('Amenities', Icons.wifi, [
                 Wrap(
                   spacing: 8,
                   runSpacing: 4,
@@ -252,7 +267,7 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
                   ],
                 ),
               ]),
-              _section('Advertisement photo', [
+              _section('Advertisement photo', Icons.image_outlined, [
                 Text(
                   'This photo appears on the room card in Traveler Home.',
                   style: theme.textTheme.bodySmall,
@@ -263,6 +278,7 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
                     borderRadius: BorderRadius.circular(12),
                     child: SafarPhoto(photo, height: 150),
                   ),
+                const SizedBox(height: 8),
                 OutlinedButton.icon(
                   icon: const Icon(Icons.add_photo_alternate_outlined),
                   onPressed: _picking ? null : () => _pickPhoto(cover: true),
@@ -273,61 +289,93 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
                   ),
                 ),
               ]),
-              _section('Room details photos · ${_detailPhotos.length}/4', [
-                for (final (index, photo) in _detailPhotos.indexed)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: SafarPhoto(photo, width: 55, height: 46),
+              _section(
+                'Room details photos · ${_detailPhotos.length}/4',
+                Icons.photo_library_outlined,
+                [
+                  for (final (index, photo) in _detailPhotos.indexed)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: SafarPhoto(photo, width: 55, height: 46),
+                      ),
+                      title: Text('Photo ${index + 1}'),
+                      trailing: IconButton(
+                        tooltip: 'Remove photo ${index + 1}',
+                        onPressed: _picking
+                            ? null
+                            : () =>
+                                  setState(() => _detailPhotos.removeAt(index)),
+                        icon: const Icon(Icons.close),
+                      ),
                     ),
-                    title: Text('Photo ${index + 1}'),
-                    trailing: IconButton(
-                      tooltip: 'Remove photo ${index + 1}',
-                      onPressed: _picking
-                          ? null
-                          : () => setState(() => _detailPhotos.removeAt(index)),
-                      icon: const Icon(Icons.close),
-                    ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.photo_library_outlined),
+                    onPressed: _picking || _detailPhotos.length >= 4
+                        ? null
+                        : () => _pickPhoto(cover: false),
+                    label: const Text('Upload room photo'),
                   ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.photo_library_outlined),
-                  onPressed: _picking || _detailPhotos.length >= 4
-                      ? null
-                      : () => _pickPhoto(cover: false),
-                  label: const Text('Upload room photo'),
-                ),
-              ]),
+                ],
+              ),
             ],
           ),
         ),
       ),
-      bottomNavigationBar: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(16, 6, 16, 10),
-        child: FilledButton(
-          onPressed: _picking ? null : _save,
-          child: const Text('Save Room'),
+      bottomNavigationBar: Material(
+        color: theme.colorScheme.surface,
+        elevation: 3,
+        child: SafeArea(
+          minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+          child: FilledButton.icon(
+            onPressed: _picking ? null : _save,
+            icon: const Icon(Icons.check),
+            label: const Text('Save Room'),
+          ),
         ),
       ),
     );
   }
 
-  Widget _section(String title, List<Widget> children) => Card.outlined(
-    margin: const EdgeInsets.only(bottom: 12),
-    child: Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            title,
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(fontWeight: FontWeight.w800),
+  Widget _section(String title, IconData icon, List<Widget> children) =>
+      Card.outlined(
+        margin: const EdgeInsets.only(bottom: 12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: Theme.of(context)
+                        .colorScheme
+                        .primaryContainer,
+                    foregroundColor: Theme.of(context)
+                        .colorScheme
+                        .onPrimaryContainer,
+                    child: Icon(icon, size: 19),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              ...children,
+            ],
           ),
-          const SizedBox(height: 10),
-          ...children,
-        ],
-      ),
-    ),
-  );
+        ),
+      );
 }

@@ -130,37 +130,42 @@ class MaintenanceBlock {
 }
 
 class DemoProperty extends ChangeNotifier {
-  DemoProperty({required this.today, bool seedReceptionists = false})
-    : _maintenance = [
-        MaintenanceBlock(
-          id: 'maintenance-1',
-          room: 'standard',
-          units: 2,
-          reason: 'Plumbing inspection',
-          start: today.subtract(const Duration(days: 1)),
-          expectedEnd: today.add(const Duration(days: 2)),
-        ),
-      ],
-      _campaigns = [
-        (
-          id: 'summer-demo',
-          title: 'Summer Escape',
-          description: 'Save on a demo Hunza stay.',
-          image: 'baltit',
-          roomIds: const <String>{},
-          kind: DealDiscount.percent,
-          value: 20,
-          start: today.subtract(const Duration(days: 7)),
-          end: today.add(const Duration(days: 2)),
-          minNights: 1,
-          minRooms: 1,
-          limit: null,
-          stayStart: null,
-          stayEnd: null,
-          terms: '',
-          published: true,
-        ),
-      ] {
+  DemoProperty({
+    required this.today,
+    this.propertyId = id,
+    bool seedReceptionists = false,
+  }) : _maintenance = [
+         if (propertyId == id)
+           MaintenanceBlock(
+             id: 'maintenance-1',
+             room: 'standard',
+             units: 2,
+             reason: 'Plumbing inspection',
+             start: today.subtract(const Duration(days: 1)),
+             expectedEnd: today.add(const Duration(days: 2)),
+           ),
+       ],
+       _campaigns = [
+         if (propertyId == id)
+           (
+             id: 'summer-demo',
+             title: 'Summer Escape',
+             description: 'Save on a demo Hunza stay.',
+             image: 'baltit',
+             roomIds: const <String>{},
+             kind: DealDiscount.percent,
+             value: 20,
+             start: today.subtract(const Duration(days: 7)),
+             end: today.add(const Duration(days: 2)),
+             minNights: 1,
+             minRooms: 1,
+             limit: null,
+             stayStart: null,
+             stayEnd: null,
+             terms: '',
+             published: true,
+           ),
+       ] {
     if (seedReceptionists) {
       _staff.addAll([
         (
@@ -168,7 +173,7 @@ class DemoProperty extends ChangeNotifier {
           name: 'Amina Karim',
           email: 'amina@example.com',
           phone: '',
-          propertyId: id,
+          propertyId: propertyId,
           joined: today,
           enabled: true,
         ),
@@ -177,7 +182,7 @@ class DemoProperty extends ChangeNotifier {
           name: 'Bilal Noor',
           email: 'bilal@example.com',
           phone: '',
-          propertyId: id,
+          propertyId: propertyId,
           joined: today,
           enabled: false,
         ),
@@ -193,19 +198,36 @@ class DemoProperty extends ChangeNotifier {
       ]);
     }
     _scheduleDealRefresh();
+    if (!isDemoProperty) _rooms.clear();
   }
 
   final DateTime today;
+  final String propertyId;
+  bool get isDemoProperty => propertyId == id;
   final List<MaintenanceBlock> _maintenance;
   List<MaintenanceBlock> get maintenance => List.unmodifiable(_maintenance);
   final List<PropertyDeal> _campaigns;
   List<PropertyDeal> get campaigns => List.unmodifiable(_campaigns);
+  final _endedDealIds = <String>{};
+
+  bool isDealEnded(String id) => _endedDealIds.contains(id);
   final List<Receptionist> _staff = [];
   final List<OwnerEvent> _events = [];
   final Set<OwnerAlertTopic> _mutedAlerts = {};
   final Set<String> _readAlerts = {};
   String _ownerName = 'Guest House Owner';
   String _ownerEmail = '';
+  String? _walkInBankQr;
+  String _walkInAccount = '';
+
+  String? get walkInBankQr => _walkInBankQr;
+  String get walkInAccount => _walkInAccount;
+
+  void saveWalkInPaymentDetails(String account, String? qr) {
+    _walkInAccount = account.trim();
+    _walkInBankQr = qr;
+    notifyListeners();
+  }
 
   String get ownerName => _ownerName;
   String get ownerEmail => _ownerEmail;
@@ -249,7 +271,7 @@ class DemoProperty extends ChangeNotifier {
     if (name.isEmpty ||
         !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email) ||
         _staff.any(
-          (person) => person.propertyId == id && person.email == email,
+          (person) => person.propertyId == propertyId && person.email == email,
         )) {
       return false;
     }
@@ -259,7 +281,7 @@ class DemoProperty extends ChangeNotifier {
       name: name,
       email: email,
       phone: phone.trim(),
-      propertyId: id,
+      propertyId: propertyId,
       joined: DateTime.now(),
       enabled: true,
     ));
@@ -269,7 +291,7 @@ class DemoProperty extends ChangeNotifier {
   }
 
   List<Receptionist> get propertyStaff =>
-      staff.where((person) => person.propertyId == id).toList();
+      staff.where((person) => person.propertyId == propertyId).toList();
 
   Receptionist? receptionist(String staffId) =>
       _staff.where((person) => person.id == staffId).firstOrNull;
@@ -277,7 +299,7 @@ class DemoProperty extends ChangeNotifier {
   ReceptionAccess receptionAccess(String staffId) {
     final person = receptionist(staffId);
     if (person == null) return ReceptionAccess.removed;
-    if (person.propertyId != id) return ReceptionAccess.wrongProperty;
+    if (person.propertyId != propertyId) return ReceptionAccess.wrongProperty;
     return person.enabled ? ReceptionAccess.active : ReceptionAccess.disabled;
   }
 
@@ -303,7 +325,9 @@ class DemoProperty extends ChangeNotifier {
     };
     if (decision == null || decision.$2 == null) return;
     final label = '${decision.$1} · ${booking.reference}';
-    if (_events.any((event) => event.actor == staffId && event.label == label)) {
+    if (_events.any(
+      (event) => event.actor == staffId && event.label == label,
+    )) {
       return;
     }
     _events.add((
@@ -317,7 +341,7 @@ class DemoProperty extends ChangeNotifier {
 
   void setReceptionistEnabled(String staffId, bool enabled) {
     final index = _staff.indexWhere(
-      (person) => person.id == staffId && person.propertyId == id,
+      (person) => person.id == staffId && person.propertyId == propertyId,
     );
     if (index < 0 || _staff[index].enabled == enabled) return;
     final person = _staff[index];
@@ -339,7 +363,7 @@ class DemoProperty extends ChangeNotifier {
 
   void removeReceptionist(String staffId) {
     final index = _staff.indexWhere(
-      (person) => person.id == staffId && person.propertyId == id,
+      (person) => person.id == staffId && person.propertyId == propertyId,
     );
     if (index < 0) return;
     final person = _staff.removeAt(index);
@@ -353,7 +377,9 @@ class DemoProperty extends ChangeNotifier {
     _dealRefresh?.cancel();
     final now = DateTime.now();
     DateTime? next;
-    for (final deal in _campaigns.where((deal) => deal.published)) {
+    for (final deal in _campaigns.where(
+      (deal) => deal.published && !isDealEnded(deal.id),
+    )) {
       for (final boundary in [deal.start, deal.end]) {
         if (boundary.isAfter(now) &&
             (next == null || boundary.isBefore(next))) {
@@ -377,7 +403,9 @@ class DemoProperty extends ChangeNotifier {
 
   void saveDeal(PropertyDeal deal) {
     final index = _campaigns.indexWhere((entry) => entry.id == deal.id);
-    if (deal.published && (index < 0 || !_campaigns[index].published)) {
+    final wasEnded = _endedDealIds.remove(deal.id);
+    if (deal.published &&
+        (wasEnded || index < 0 || !_campaigns[index].published)) {
       _record('Deal published · ${deal.title}');
     }
     if (index < 0) {
@@ -389,9 +417,25 @@ class DemoProperty extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool canEndDeal(PropertyDeal deal, DateTime now) =>
+      deal.published && !isDealEnded(deal.id) && now.isBefore(deal.end);
+
+  bool endDeal(String id) {
+    for (final deal in _campaigns) {
+      if (deal.id != id || !canEndDeal(deal, DateTime.now())) continue;
+      _endedDealIds.add(id);
+      _record('Deal ended · ${deal.title}');
+      _scheduleDealRefresh();
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }
+
   Iterable<PropertyDeal> publishedDeals(DateTime now) => campaigns.where(
     (deal) =>
         deal.published &&
+        !isDealEnded(deal.id) &&
         !now.isBefore(deal.start) &&
         now.isBefore(deal.end) &&
         activeRooms.any(
@@ -467,7 +511,7 @@ class DemoProperty extends ChangeNotifier {
       adults: 2,
       children: 0,
       beds: '1 queen bed',
-      photos: ['guest_room'],
+      photos: ['room_standard_cover', 'room_standard_detail'],
     ),
     const RoomType(
       id: 'deluxe',
@@ -477,7 +521,7 @@ class DemoProperty extends ChangeNotifier {
       adults: 2,
       children: 1,
       beds: '1 king bed',
-      photos: ['guest_room', 'guest_terrace'],
+      photos: ['room_deluxe_cover', 'room_deluxe_detail'],
     ),
     const RoomType(
       id: 'family',
@@ -487,7 +531,7 @@ class DemoProperty extends ChangeNotifier {
       adults: 2,
       children: 2,
       beds: '1 queen bed and 2 single beds',
-      photos: ['guest_room', 'guest_exterior'],
+      photos: ['room_family_cover', 'room_family_detail'],
     ),
   ];
 
@@ -495,8 +539,13 @@ class DemoProperty extends ChangeNotifier {
   List<RoomType> get rooms => List.unmodifiable(_rooms);
   Iterable<RoomType> get activeRooms => rooms.where((room) => room.active);
 
-  void saveProfile(PropertyProfile value) {
+  int? _registeredRoomTotal;
+  int? get registeredRoomTotal => _registeredRoomTotal;
+  Iterable<RoomType> get numberedRooms => rooms.where((room) => !room.isPooled);
+
+  void saveProfile(PropertyProfile value, {int? totalRooms}) {
     profile = value;
+    if (totalRooms != null) _registeredRoomTotal = totalRooms;
     notifyListeners();
   }
 
@@ -514,7 +563,10 @@ class DemoProperty extends ChangeNotifier {
   }
 
   Iterable<DemoBooking> bookings(DemoBookingRepository repository) =>
-      repository.forStay(ownerPropertyName, propertyId: id);
+      repository.forStay(
+        isDemoProperty ? ownerPropertyName : profile.name,
+        propertyId: propertyId,
+      );
 
   bool matchesRoom(DemoBooking booking, RoomType room) =>
       booking.details?.roomTypeId == null
@@ -523,9 +575,10 @@ class DemoProperty extends ChangeNotifier {
 
   bool ownsBooking(DemoBooking booking) =>
       booking.needsOwnerApproval &&
-      (booking.details?.propertyId == id ||
+      (booking.details?.propertyId == propertyId ||
           (booking.details?.propertyId == null &&
-              booking.service == ownerPropertyName));
+              booking.service ==
+                  (isDemoProperty ? ownerPropertyName : profile.name)));
 
   bool canCheckIn(
     DemoBooking booking,
@@ -599,6 +652,60 @@ class DemoProperty extends ChangeNotifier {
 
   RoomType? roomFor(DemoBooking booking) =>
       _rooms.where((room) => matchesRoom(booking, room)).firstOrNull;
+
+  List<String> roomNumbersFor(DemoBooking booking) {
+    if (booking.assignedRoomNumbers.isNotEmpty) {
+      return booking.assignedRoomNumbers;
+    }
+    final room = roomFor(booking);
+    return room?.isPooled == false && room?.roomNumber != null
+        ? [room!.roomNumber!]
+        : const [];
+  }
+
+  bool roomNumbersAvailable(
+    RoomType room,
+    List<String> numbers,
+    Iterable<DemoBooking> records,
+    DateTimeRange dates,
+    DateTime now,
+  ) {
+    final requested = numbers
+        .map((number) => number.trim().toUpperCase())
+        .toSet();
+    if (_rooms.any(
+      (other) =>
+          other.id != room.id &&
+          !other.isPooled &&
+          requested.contains(other.roomNumber?.trim().toUpperCase()),
+    )) {
+      return false;
+    }
+    final start = DateUtils.dateOnly(dates.start);
+    final end = DateUtils.dateOnly(dates.end);
+    return !records.any((booking) {
+      final ongoing = booking.status == DemoBookingStatus.ongoing;
+      if (!ongoing &&
+          booking.status != DemoBookingStatus.confirmed &&
+          booking.status != DemoBookingStatus.awaitingPayment) {
+        return false;
+      }
+      final overlaps =
+          DateUtils.dateOnly(booking.dates.start).isBefore(end) &&
+          DateUtils.dateOnly(booking.dates.end).isAfter(start);
+      final occupiedToday =
+          ongoing &&
+          !DateUtils.dateOnly(now).isBefore(start) &&
+          DateUtils.dateOnly(now).isBefore(end);
+      final overdue =
+          ongoing &&
+          !booking.dates.end.isAfter(now) &&
+          DateUtils.dateOnly(now).isBefore(end);
+      return (overlaps || occupiedToday || overdue) &&
+          roomNumbersFor(booking)
+              .any((number) => requested.contains(number.trim().toUpperCase()));
+    });
+  }
 
   int availableForStay(
     RoomType room,
@@ -720,6 +827,7 @@ class DemoProperty extends ChangeNotifier {
   static const guestRatings = [5, 5, 5, 4, 5];
 
   List<DemoBooking> seedBookings() {
+    if (!isDemoProperty) return [];
     DateTime date(int offset, int hour) =>
         DateTime(today.year, today.month, today.day + offset, hour);
 
@@ -753,7 +861,7 @@ class DemoProperty extends ChangeNotifier {
         ),
         dates: dates,
         option: room.name,
-        propertyId: id,
+        propertyId: propertyId,
         roomTypeId: room.id,
         guestCount: units * 2,
         traveler: guest,
@@ -959,19 +1067,39 @@ class OwnerDashboardData {
       .where((deal) => deal.end.difference(now) <= const Duration(days: 3))
       .length;
 
-  List<({String label, DateTime date})> get activity {
+  List<({String label, DateTime date, DemoBooking booking, IconData icon})>
+  get activity {
     final events = [
       for (final booking in bookings) ...[
         (
-          label: 'Booking requested · ${booking.reference}',
+          label: booking.source == DemoBookingSource.walkIn
+              ? 'Walk-in registered'
+              : 'Booking requested',
           date: booking.requestedAt,
+          booking: booking,
+          icon: Icons.event_note_outlined,
         ),
         if (booking.paidAt case final paid?)
-          (label: 'Demo payment received · ${booking.reference}', date: paid),
+          (
+            label: 'Demo payment received',
+            date: paid,
+            booking: booking,
+            icon: Icons.payments_outlined,
+          ),
         if (booking.checkedInAt case final arrival?)
-          (label: 'Guest checked in · ${booking.reference}', date: arrival),
+          (
+            label: 'Guest checked in',
+            date: arrival,
+            booking: booking,
+            icon: Icons.login,
+          ),
         if (booking.checkedOutAt case final departure?)
-          (label: 'Guest checked out · ${booking.reference}', date: departure),
+          (
+            label: 'Guest checked out',
+            date: departure,
+            booking: booking,
+            icon: Icons.logout,
+          ),
       ],
     ]..sort((a, b) => b.date.compareTo(a.date));
     return events.take(3).toList();

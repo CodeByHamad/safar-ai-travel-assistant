@@ -229,7 +229,7 @@ class _ReservationFlowState extends State<ReservationFlow> {
             : null,
         dates: dates,
         option: option,
-        propertyId: _stay ? DemoProperty.id : null,
+        propertyId: _stay ? widget.property!.propertyId : null,
         roomTypeId: _stay ? _selectedRoom.id : null,
         guestCount: _stay
             ? adults + children

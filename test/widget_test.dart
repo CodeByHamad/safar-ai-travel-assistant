@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:safar_ai/main.dart';
 import 'package:safar_ai/features/bookings/reservation_flow.dart';
@@ -12,7 +13,166 @@ import 'package:safar_ai/features/receptionist/reception_desk.dart';
 import 'package:safar_ai/features/traveler/traveler_home.dart';
 import 'package:safar_ai/features/traveler/traveler_tabs.dart';
 
+Future<void> _startTraveler(WidgetTester tester) async {
+  await tester.pumpWidget(const SafarApp());
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Skip'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Traveler'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Explore demo'));
+  await tester.pumpAndSettle();
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const onboarding = MethodChannel('safar/onboarding');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  setUp(() {
+    messenger.setMockMethodCallHandler(
+      onboarding,
+      (call) async => call.method == 'isComplete' ? false : null,
+    );
+  });
+  tearDown(() => messenger.setMockMethodCallHandler(onboarding, null));
+
+  testWidgets(
+    'First launch introduces Safar and offers four role entry screens',
+    (tester) async {
+      await tester.pumpWidget(const SafarApp());
+      await tester.pumpAndSettle();
+
+      Future<void> tap(String label) async {
+        final target = find.text(label);
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text('Discover Pakistan with Safar'), findsOneWidget);
+      await tap('Next');
+      expect(find.text('Welcome guests to your guest house'), findsOneWidget);
+      await tap('Next');
+      expect(find.text('Get your rental cars on the road'), findsOneWidget);
+      await tap('Next');
+      expect(find.text('Grow your travel agency'), findsOneWidget);
+      await tap('Get started');
+
+      for (final role in [
+        'Traveler',
+        'Guest House',
+        'Car Rent',
+        'Travel Agency',
+      ]) {
+        await tap(role);
+        expect(find.widgetWithText(AppBar, role), findsOneWidget);
+        expect(find.text('Welcome back'), findsOneWidget);
+        expect(find.text('Continue with Google'), findsOneWidget);
+        expect(find.text('Continue with Apple'), findsOneWidget);
+        expect(find.text('Register now'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byTooltip('Replay intro'));
+      await tester.pumpAndSettle();
+      expect(find.text('Discover Pakistan with Safar'), findsOneWidget);
+    },
+  );
+
+  testWidgets('Guest house registration publishes only its numbered rooms', (
+    tester,
+  ) async {
+    const picker = MethodChannel('safar/room_photos');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final photos = [
+      'guest_exterior',
+      'room_standard_cover',
+      'room_standard_detail',
+    ];
+    messenger.setMockMethodCallHandler(picker, (_) async => photos.removeAt(0));
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+
+    await tester.pumpWidget(const SafarApp());
+
+    Future<void> tap(String label) async {
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      final button = find.text(label);
+      if (button.evaluate().isEmpty) {
+        await tester.scrollUntilVisible(
+          button,
+          260,
+          scrollable: find.byType(Scrollable).first,
+        );
+      }
+      await tester.ensureVisible(button);
+      await tester.pumpAndSettle();
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> enter(String label, String value) async {
+      final field = find.widgetWithText(TextFormField, label);
+      await tester.ensureVisible(field);
+      await tester.enterText(field, value);
+    }
+
+    await tap('Skip');
+    await tap('Guest House');
+    await tap('Register now');
+    await enter('Owner full name', 'Amina Khan');
+    await enter('Owner email', 'amina@example.com');
+    await enter('Property name', 'River View Guest House');
+    await enter('Description', 'Guest house near the river');
+    await enter('Street address, city and region', 'Aliabad, Hunza');
+    await enter('Phone / WhatsApp', '+923001234567');
+    await enter('Total guest rooms', '1');
+    await tap('Upload cover photo');
+    await tap('Continue to room setup');
+    expect(find.text('0 of 1 rooms entered'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.ancestor(
+              of: find.text('Finish registration'),
+              matching: find.byWidgetPredicate(
+                (widget) => widget is FilledButton,
+              ),
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
+
+    await tap('Add room details');
+    await enter('Room number', 'R-01');
+    await enter('Room description', 'Double room overlooking the river');
+    await enter('Price per night (PKR)', '7500');
+    await tap('Wi-Fi');
+    await tap('Upload advertisement photo');
+    await tap('Upload room photo');
+    await tap('Save Room');
+    expect(find.text('1 of 1 rooms entered'), findsOneWidget);
+    await tap('Finish registration');
+    expect(find.text('Guest House Dashboard'), findsOneWidget);
+
+    final traveler = tester.widget<TravelerHome>(
+      find.byType(TravelerHome, skipOffstage: false),
+    );
+    expect(traveler.property.profile.name, 'River View Guest House');
+    expect(traveler.property.ownerName, 'Amina Khan');
+    expect(traveler.property.ownerEmail, 'amina@example.com');
+    expect(traveler.property.profile.cover, 'guest_exterior');
+    final room = traveler.property.rooms.single;
+    expect(room.roomNumber, 'R-01');
+    expect(room.rate, 7500);
+    expect(room.image, 'room_standard_cover');
+    expect(room.photos, ['room_standard_detail']);
+    expect(traveler.property.bookings(traveler.bookingRepository), isEmpty);
+    expect(traveler.property.propertyId, isNot(DemoProperty.id));
+  });
+
   test('Reception desk rejects inactive and foreign access at the shared booking boundary', () {
     final property = DemoProperty(
       today: DateUtils.dateOnly(DateTime.now()),
@@ -51,40 +211,26 @@ void main() {
     );
   });
 
-  testWidgets(
-    'Owner demo opens only an active assigned receptionist dashboard',
-    (tester) async {
-      await tester.pumpWidget(const SafarApp());
-      Future<void> tapLabel(String label) async {
-        final finder = find.text(label);
-        await tester.ensureVisible(finder);
-        await tester.pumpAndSettle();
-        await tester.tap(finder);
-        await tester.pumpAndSettle();
-      }
+  testWidgets('Owner can manage staff without a standalone receptionist mode', (
+    tester,
+  ) async {
+    await _startTraveler(tester);
+    Future<void> tapLabel(String label) async {
+      final finder = find.text(label);
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
 
-      await tapLabel('Profile');
-      await tapLabel('Guest House Owner (demo)');
-      await tapLabel('More');
-      await tapLabel('Switch to Receptionist (demo)');
-      expect(
-        tester
-            .widget<ListTile>(find.widgetWithText(ListTile, 'Bilal Noor'))
-            .enabled,
-        isFalse,
-      );
-      expect(
-        tester
-            .widget<ListTile>(find.widgetWithText(ListTile, 'Sara Ali'))
-            .enabled,
-        isFalse,
-      );
-      await tapLabel('Amina Karim');
-      expect(find.text('Front desk'), findsOneWidget);
-      expect(find.text('Scan QR'), findsOneWidget);
-      expect(find.text('Business analytics'), findsNothing);
-    },
-  );
+    await tapLabel('Profile');
+    await tapLabel('Guest House Owner (demo)');
+    await tapLabel('More');
+    expect(find.text('Switch to Receptionist (demo)'), findsNothing);
+    await tapLabel('Staff management');
+    expect(find.text('Add Receptionist'), findsOneWidget);
+    expect(find.text('Amina Karim'), findsOneWidget);
+  });
   test('Business totals use payment dates and notifications honor read and mute state', () {
     final now = DateTime.now();
     final today = DateUtils.dateOnly(now);
@@ -190,7 +336,7 @@ void main() {
   testWidgets('Owner publishes a deal that opens from Traveler Home', (
     tester,
   ) async {
-    await tester.pumpWidget(const SafarApp());
+    await _startTraveler(tester);
     Future<void> tapText(String label) async {
       final target = find.text(label);
       await tester.ensureVisible(target);
@@ -232,6 +378,94 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Save on a Hunza stay.'), findsOneWidget);
   });
+
+  testWidgets(
+    'Owner can swipe through campaigns and open the full active list',
+    (tester) async {
+      await _startTraveler(tester);
+      final traveler = tester.widget<TravelerHome>(find.byType(TravelerHome));
+      final now = DateTime.now();
+      for (final (id, title, published) in [
+        ('second', 'Second campaign', true),
+        ('third', 'Third campaign', true),
+        ('draft', 'Draft campaign', false),
+      ]) {
+        traveler.property.saveDeal((
+          id: id,
+          title: title,
+          description: 'Demo offer',
+          image: 'baltit',
+          roomIds: const <String>{},
+          kind: DealDiscount.percent,
+          value: 10,
+          start: now.subtract(const Duration(days: 1)),
+          end: now.add(const Duration(days: 1)),
+          minNights: 1,
+          minRooms: 1,
+          limit: null,
+          stayStart: null,
+          stayEnd: null,
+          terms: '',
+          published: published,
+        ));
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(NavigationDestination, 'Profile'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Guest House Owner (demo)'));
+      await tester.pumpAndSettle();
+      final carousel = find.byKey(const ValueKey('owner-campaign-carousel'));
+      final vertical = find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          )
+          .first;
+      await tester.scrollUntilVisible(carousel, 350, scrollable: vertical);
+      await tester.pumpAndSettle();
+      final third = find.text('Third campaign');
+      expect(third.hitTestable(), findsNothing);
+      await tester.drag(carousel, const Offset(-650, 0));
+      await tester.pumpAndSettle();
+      expect(third.hitTestable(), findsOneWidget);
+      final panel = find
+          .ancestor(of: carousel, matching: find.byType(Card))
+          .first;
+      final viewAll = find.descendant(
+        of: panel,
+        matching: find.text('View all'),
+      );
+      await tester.ensureVisible(viewAll);
+      await tester.pumpAndSettle();
+      await tester.tap(viewAll);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Active campaigns'), findsOneWidget);
+      expect(find.text('Second campaign'), findsOneWidget);
+      expect(find.text('Third campaign'), findsOneWidget);
+      expect(find.text('Draft campaign'), findsNothing);
+
+      await tester.tap(find.text('Second campaign'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Deal Details'), findsOneWidget);
+      expect(find.text('Edit Deal'), findsOneWidget);
+      await tester.tap(find.text('End Deal'));
+      await tester.pumpAndSettle();
+      final dialog = find.byType(AlertDialog);
+      await tester.tap(
+        find.descendant(of: dialog, matching: find.text('End Deal')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Deal Ended'), findsOneWidget);
+      expect(
+        traveler.property.publishedDeals(DateTime.now()).map((deal) => deal.id),
+        isNot(contains('second')),
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Second campaign'), findsNothing);
+    },
+  );
 
   test('Stay promotions enforce eligibility and preserve booked prices', () {
     final now = DateTime(2026, 12, 8, 12);
@@ -348,6 +582,37 @@ void main() {
       repository.verifyTicket(booking, belongsToProperty: property.ownsBooking),
       DemoTicketStatus.used,
     );
+    repository.updateStatus(booking, DemoBookingStatus.cancelled);
+    expect(booking.status, DemoBookingStatus.ongoing);
+    final originalTotal = booking.total;
+    expect(
+      repository.extendStay(
+        booking,
+        nights: 2,
+        expectedCheckout: dates.end,
+        hasAvailability: (_) => false,
+      ),
+      isNull,
+    );
+    final slip = repository.extendStay(
+      booking,
+      nights: 2,
+      expectedCheckout: dates.end,
+      hasAvailability: (_) => true,
+    )!;
+    expect(slip.nights * slip.rooms * slip.nightlyRate, room.rate * 2);
+    expect(booking.dates.end, dates.end.copyWith(day: dates.end.day + 2));
+    expect(booking.originalDates, dates);
+    expect(booking.total, originalTotal);
+    expect(
+      repository.extendStay(
+        booking,
+        nights: 2,
+        expectedCheckout: dates.end,
+        hasAvailability: (_) => true,
+      ),
+      isNull,
+    );
     expect(
       repository.checkOut(booking, belongsToProperty: property.ownsBooking),
       isTrue,
@@ -370,6 +635,41 @@ void main() {
     expect(booking.ownerReviewResponse, 'Thank you for staying.');
   });
 
+  test('Cancelling a confirmed future stay invalidates its pass and releases inventory', () {
+    final now = DateTime.now();
+    final property = DemoProperty(today: DateUtils.dateOnly(now));
+    final repository = DemoBookingRepository(
+      ownerSamples: property.seedBookings(),
+    );
+    addTearDown(property.dispose);
+    addTearDown(repository.dispose);
+    final booking = property
+        .bookings(repository)
+        .firstWhere(
+          (booking) =>
+              booking.status == DemoBookingStatus.pending &&
+              booking.dates.start.isAfter(now),
+        );
+    expect(repository.acceptStay(booking, hasAvailability: () => true), isTrue);
+    repository.updateStatus(booking, DemoBookingStatus.confirmed);
+    final room = property.roomFor(booking)!;
+    int available() => property.availableForStay(
+      room,
+      property.bookings(repository),
+      booking.dates,
+      now,
+    );
+    final before = available();
+    repository.updateStatus(booking, DemoBookingStatus.cancelled);
+    expect(booking.status, DemoBookingStatus.cancelled);
+    expect(booking.hasDemoTicket, isFalse);
+    expect(available(), before + booking.details!.inventoryUnits);
+    expect(
+      repository.verifyTicket(booking, belongsToProperty: property.ownsBooking),
+      DemoTicketStatus.inactive,
+    );
+  });
+
   test('Maintenance blocks cannot displace a paid walk-in', () {
     final now = DateTime.now();
     final property = DemoProperty(today: DateUtils.dateOnly(now));
@@ -380,27 +680,72 @@ void main() {
       start: now,
       end: now.add(const Duration(days: 2)),
     );
-    final walkIn = repository.registerWalkIn(
-      ReservationDraft(
-        service: property.seedBookings().first.details!.service,
-        dates: dates,
-        option: room.name,
-        traveler: 'Demo Guest',
-        propertyId: DemoProperty.id,
-        roomTypeId: room.id,
-        guestCount: 2,
-        specifications: const [],
-        requests: '',
-        inventoryUnits: 1,
-        rate: room.rate,
-        quantity: 2,
-        unit: 'room-night',
+    final draft = ReservationDraft(
+      service: property.seedBookings().first.details!.service,
+      dates: dates,
+      option: room.name,
+      traveler: 'Demo Guest',
+      propertyId: DemoProperty.id,
+      roomTypeId: room.id,
+      guestCount: 2,
+      specifications: const [],
+      requests: '',
+      inventoryUnits: 1,
+      rate: room.rate,
+      quantity: 2,
+      unit: 'room-night',
+    );
+    expect(
+      repository.registerWalkIn(
+        draft,
+        phone: '0300 0000000',
+        payment: WalkInPayment.cash,
+        paymentReceived: false,
+        roomNumbers: ['A-102'],
       ),
+      isNull,
+    );
+    expect(
+      repository.registerWalkIn(
+        draft,
+        phone: '0300 0000000',
+        payment: WalkInPayment.online,
+        paymentReceived: true,
+        roomNumbers: ['A-102'],
+      ),
+      isNull,
+    );
+    expect(property.bookings(repository), isEmpty);
+    final walkIn = repository.registerWalkIn(
+      draft,
       phone: '0300 0000000',
       payment: WalkInPayment.cash,
-    );
+      paymentReceived: true,
+      roomNumbers: [' a-102 '],
+    )!;
     expect(walkIn.source, DemoBookingSource.walkIn);
     expect(walkIn.paidAt, isNotNull);
+    expect(walkIn.assignedRoomNumbers, ['A-102']);
+    expect(
+      property.roomNumbersAvailable(
+        room,
+        ['a-102'],
+        property.bookings(repository),
+        dates,
+        now,
+      ),
+      isFalse,
+    );
+    expect(
+      property.roomNumbersAvailable(
+        room,
+        ['A-103'],
+        property.bookings(repository),
+        dates,
+        now,
+      ),
+      isTrue,
+    );
     expect(repository.records, isEmpty);
     final tooLarge = MaintenanceBlock(
       id: 'test',
@@ -438,7 +783,7 @@ void main() {
   testWidgets(
     'Advertised numbered room appears in Traveler and books that room',
     (tester) async {
-      await tester.pumpWidget(const SafarApp());
+      await _startTraveler(tester);
       final property = tester
           .widget<TravelerHome>(find.byType(TravelerHome))
           .property;
@@ -521,7 +866,7 @@ void main() {
   testWidgets(
     'Owner role sees the same guest house booking and preserves tabs',
     (tester) async {
-      await tester.pumpWidget(const SafarApp());
+      await _startTraveler(tester);
       final traveler = tester.widget<TravelerHome>(find.byType(TravelerHome));
       final repository = traveler.bookingRepository;
       final arrival = DateTime.now().add(const Duration(days: 10));
@@ -561,8 +906,49 @@ void main() {
       await tester.tap(find.text('Guest House Owner (demo)'));
       await tester.pumpAndSettle();
       expect(find.text('Guest House Dashboard'), findsOneWidget);
+      final overdue = find.text('Overdue\nStays');
+      await tester.ensureVisible(overdue);
+      await tester.tap(overdue);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilterChip>(find.widgetWithText(FilterChip, 'Overdue'))
+            .selected,
+        isTrue,
+      );
+      await selectTab('Dashboard');
+      final pendingTile = find.text('Pending\nRequests');
+      await tester.ensureVisible(pendingTile);
+      await tester.tap(pendingTile);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Register Walk-in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Register Walk-in Guest'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Requests'))
+            .selected,
+        isTrue,
+      );
       await selectTab('Rooms');
       expect(find.text('Search room types'), findsOneWidget);
+      await tester.tap(find.text('Filters'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Standard'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Apply filters'));
+      await tester.pumpAndSettle();
+      expect(find.text('Standard Room'), findsOneWidget);
+      expect(find.text('Deluxe Room'), findsNothing);
+      await tester.tap(
+        find.descendant(
+          of: find.widgetWithText(InputChip, 'Standard'),
+          matching: find.byTooltip('Delete'),
+        ),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Calendar'));
       await tester.pumpAndSettle();
       expect(find.text('Availability Calendar'), findsOneWidget);
@@ -571,12 +957,43 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      final manage = find.text('Manage').first;
-      await tester.ensureVisible(manage);
+      final deluxeCard = find.text('Deluxe Room').first;
+      await tester.ensureVisible(deluxeCard);
       await tester.pumpAndSettle();
-      await tester.tap(manage);
+      await tester.tap(deluxeCard);
       await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Deluxe Room'), findsOneWidget);
+      expect(find.text('Rs. 8,000 / night'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Images'), 240);
+      expect(find.text('Images'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final roomCard = find.text('Standard Room').first;
+      await tester.ensureVisible(roomCard);
+      await tester.pumpAndSettle();
+      await tester.tap(roomCard);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Standard Room'), findsOneWidget);
+      expect(find.text('Rs. 6,500 / night'), findsOneWidget);
+      expect(find.text('Availability today'), findsNothing);
       expect(find.text('Manage Availability'), findsOneWidget);
+      await tester.tap(find.text('View 2 photos'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      await tester.tap(find.byTooltip('Next photo'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More room actions'));
+      await tester.pumpAndSettle();
+      final maintenance = find.text('Add to maintenance');
+      await tester.ensureVisible(maintenance);
+      await tester.tap(maintenance);
+      await tester.pumpAndSettle();
+      expect(find.text('Add Maintenance Block'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       final edit = find.text('Edit Room');
       await tester.ensureVisible(edit);
       await tester.pumpAndSettle();
@@ -605,8 +1022,14 @@ void main() {
       expect(traveler.property.rooms.first.roomNumber, 'A-12');
       expect(traveler.property.rooms.first.isPooled, isTrue);
       final guest = find.text('Ayesha R.');
-      await tester.scrollUntilVisible(guest, 240);
-      final reservation = find.ancestor(of: guest, matching: find.byType(Card));
+      await tester.scrollUntilVisible(
+        guest,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      final reservation = find
+          .ancestor(of: guest, matching: find.byType(Card))
+          .first;
       expect(
         find.descendant(of: reservation, matching: find.text('Check-in')),
         findsOneWidget,
@@ -614,6 +1037,19 @@ void main() {
       expect(
         find.descendant(of: reservation, matching: find.text('Check-out')),
         findsOneWidget,
+      );
+      await tester.scrollUntilVisible(find.text('Bilal A.'), 240);
+      final confirmed = find.ancestor(
+        of: find.text('Confirmed future bookings'),
+        matching: find.byType(Card),
+      );
+      expect(
+        find.descendant(of: confirmed, matching: find.text('Bilal A.')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: confirmed, matching: find.text('Sara M.')),
+        findsNothing,
       );
       await tester.pageBack();
       await tester.pumpAndSettle();
@@ -681,7 +1117,7 @@ void main() {
   testWidgets('Rental fleet filters and books the selected vehicle', (
     tester,
   ) async {
-    await tester.pumpWidget(const SafarApp());
+    await _startTraveler(tester);
     await tester.tap(find.text('Explore'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Corolla');
@@ -843,7 +1279,7 @@ void main() {
   testWidgets('Traveler can save a draft and open bookings and profile', (
     tester,
   ) async {
-    await tester.pumpWidget(const SafarApp());
+    await _startTraveler(tester);
     expect(find.text('Hello, Traveler!'), findsOneWidget);
 
     await tester.tap(find.text('AI Planner'));
@@ -877,7 +1313,7 @@ void main() {
   });
 
   testWidgets('Home feature and deal rows scroll horizontally', (tester) async {
-    await tester.pumpWidget(const SafarApp());
+    await _startTraveler(tester);
     final features = find.byKey(const ValueKey('traveler-feature-row'));
     final deals = find.byKey(const ValueKey('traveler-deals-row'));
 
@@ -897,7 +1333,7 @@ void main() {
   testWidgets('Traveler can open Explore and search demo services', (
     tester,
   ) async {
-    await tester.pumpWidget(const SafarApp());
+    await _startTraveler(tester);
 
     expect(find.text('Safar AI'), findsOneWidget);
     await tester.tap(find.text('Explore'));

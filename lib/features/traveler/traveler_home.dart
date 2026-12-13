@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/safar_theme.dart';
+import '../../core/widgets/safar_logo.dart';
 import '../../core/widgets/safar_photo.dart';
 import '../bookings/reservation_flow.dart';
 import '../bookings/rental_vehicle.dart';
@@ -101,6 +102,7 @@ class TravelerHome extends StatefulWidget {
     required this.bookingRepository,
     required this.property,
     required this.onSwitchToOwner,
+    this.initialName = '',
   });
 
   final ThemeMode appearance;
@@ -109,6 +111,7 @@ class TravelerHome extends StatefulWidget {
   final DemoBookingRepository bookingRepository;
   final DemoProperty property;
   final VoidCallback onSwitchToOwner;
+  final String initialName;
 
   @override
   State<TravelerHome> createState() => _TravelerHomeState();
@@ -123,7 +126,7 @@ class _TravelerHomeState extends State<TravelerHome> {
   DemoBookingRepository get _bookingRepository => widget.bookingRepository;
   List<DemoBooking> get _bookings => _bookingRepository.records;
   final List<String> _plans = [];
-  String _name = '';
+  late String _name = widget.initialName;
   String? _bookingFocus;
 
   void _selectTab(int tab) => setState(() => _tab = tab);
@@ -454,16 +457,7 @@ class _TravelerHomeState extends State<TravelerHome> {
     return Scaffold(
       appBar: AppBar(
         title: _tab == 0
-            ? Row(
-                children: [
-                  Icon(Icons.terrain_rounded, size: 34, color: colors.primary),
-                  const SizedBox(width: 8),
-                  const Text(
-                    'Safar AI',
-                    style: TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                ],
-              )
+            ? Row(children: [const SafarLogo(height: 38)])
             : Text(
                 const [
                   '',

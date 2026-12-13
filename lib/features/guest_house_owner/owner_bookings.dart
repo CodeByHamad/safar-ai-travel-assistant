@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/theme/safar_tokens.dart';
+import '../../core/widgets/safar_photo.dart';
 import '../bookings/booking_model.dart';
+import '../bookings/stay_booking_actions.dart';
 import 'owner_demo_data.dart';
 import 'owner_stay_actions.dart';
 
@@ -21,7 +24,11 @@ class OwnerBookings extends StatefulWidget {
     super.key,
     required this.property,
     required this.repository,
+    required this.onWalkIn,
+    this.initialOverdue = false,
   });
+  final bool initialOverdue;
+  final VoidCallback onWalkIn;
   final DemoProperty property;
   final DemoBookingRepository repository;
 
@@ -30,40 +37,60 @@ class OwnerBookings extends StatefulWidget {
 }
 
 class _OwnerBookingsState extends State<OwnerBookings> {
-  _BookingSection _section = _BookingSection.requests;
+  late _BookingSection _section = widget.initialOverdue
+      ? _BookingSection.inHouse
+      : _BookingSection.requests;
   DemoBookingStatus? _status;
   String? _room;
   DateTime? _date;
-  bool _overdueOnly = false;
+  late bool _overdueOnly = widget.initialOverdue;
   DemoBookingSource? _source;
 
-  Iterable<DemoBookingStatus> get _states => switch (_section) {
-    _BookingSection.requests => [DemoBookingStatus.pending],
-    _BookingSection.upcoming => [
-      DemoBookingStatus.awaitingPayment,
-      DemoBookingStatus.confirmed,
-    ],
-    _BookingSection.inHouse => [DemoBookingStatus.ongoing],
-    _BookingSection.completed => [DemoBookingStatus.completed],
-    _BookingSection.cancelled => [
-      DemoBookingStatus.cancelled,
-      DemoBookingStatus.rejected,
-      DemoBookingStatus.expired,
-    ],
-  };
+  List<DemoBookingStatus> _statesFor(_BookingSection section) =>
+      switch (section) {
+        _BookingSection.requests => [DemoBookingStatus.pending],
+        _BookingSection.upcoming => [
+          DemoBookingStatus.awaitingPayment,
+          DemoBookingStatus.confirmed,
+        ],
+        _BookingSection.inHouse => [DemoBookingStatus.ongoing],
+        _BookingSection.completed => [DemoBookingStatus.completed],
+        _BookingSection.cancelled => [
+          DemoBookingStatus.cancelled,
+          DemoBookingStatus.rejected,
+          DemoBookingStatus.expired,
+        ],
+      };
+
+  bool get _hasFilters =>
+      _status != null ||
+      _room != null ||
+      _date != null ||
+      _source != null ||
+      _overdueOnly;
+
+  void _clearFilters() => setState(() {
+    _status = null;
+    _room = null;
+    _date = null;
+    _source = null;
+    _overdueOnly = false;
+  });
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.repository, widget.property]),
     builder: (context, child) {
       final theme = Theme.of(context);
+      final colors = theme.colorScheme;
       final format = MaterialLocalizations.of(context);
       final now = DateTime.now();
-      final results = widget.property
-          .bookings(widget.repository)
+      final bookings = widget.property.bookings(widget.repository).toList();
+      final states = _statesFor(_section);
+      final results = bookings
           .where(
             (booking) =>
-                _states.contains(booking.status) &&
+                states.contains(booking.status) &&
                 (_status == null || booking.status == _status) &&
                 (_room == null ||
                     widget.property.roomFor(booking)?.id == _room) &&
@@ -73,191 +100,534 @@ class _OwnerBookingsState extends State<OwnerBookings> {
                     (!DateUtils.dateOnly(booking.dates.start).isAfter(_date!) &&
                         !DateUtils.dateOnly(booking.dates.end)
                             .isBefore(_date!))),
-          );
+          )
+          .toList();
+      final filterLabels = [
+        if (_status != null) _status!.label,
+        if (_source != null) _source!.label,
+        if (_date != null) format.formatMediumDate(_date!),
+        if (_room != null)
+          (widget.property.rooms
+                  .where((room) => room.id == _room)
+                  .firstOrNull
+                  ?.name ??
+              _room!),
+      ];
       return ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          Text('Bookings & Operations', style: theme.textTheme.titleLarge),
-          Text(widget.property.profile.name),
-          const SizedBox(height: 10),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.primaryContainer,
+              borderRadius: BorderRadius.circular(SafarCorners.feature),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      CircleAvatar(
+                        backgroundColor: colors.surface,
+                        foregroundColor: colors.primary,
+                        child: const Icon(Icons.calendar_month_outlined),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          widget.property.profile.name,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            color: colors.onPrimaryContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: widget.onWalkIn,
+                    icon: const Icon(Icons.person_add_alt_1_outlined),
+                    label: const Text('Register Walk-in'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
+              spacing: 8,
               children: [
                 for (final section in _BookingSection.values)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 8),
-                    child: ChoiceChip(
-                      label: Text(section.label),
-                      selected: _section == section,
-                      onSelected: (_) => setState(() {
-                        _section = section;
-                        _status = null;
-                        _overdueOnly = false;
-                      }),
+                  ChoiceChip(
+                    label: Text(section.label),
+                    avatar: Text(
+                      format.formatDecimal(
+                        bookings
+                            .where(
+                              (booking) =>
+                                  _statesFor(section).contains(booking.status),
+                            )
+                            .length,
+                      ),
+                      style: theme.textTheme.labelMedium,
                     ),
+                    showCheckmark: false,
+                    selected: _section == section,
+                    onSelected: (_) => setState(() {
+                      _section = section;
+                      _status = null;
+                      _overdueOnly = false;
+                    }),
                   ),
               ],
             ),
           ),
+          const SizedBox(height: 6),
           Wrap(
-            spacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
             children: [
-              if (_states.length > 1)
-                for (final status in _states)
-                  FilterChip(
-                    label: Text(status.label),
-                    selected: _status == status,
-                    onSelected: (selected) =>
-                        setState(() => _status = selected ? status : null),
-                  ),
-              if (_section == _BookingSection.inHouse)
-                FilterChip(
-                  label: const Text('Overdue'),
-                  selected: _overdueOnly,
-                  onSelected: (selected) =>
-                      setState(() => _overdueOnly = selected),
-                ),
-              for (final source in DemoBookingSource.values)
-                FilterChip(
-                  label: Text(source.label),
-                  selected: _source == source,
-                  onSelected: (selected) =>
-                      setState(() => _source = selected ? source : null),
-                ),
-              ActionChip(
-                avatar: const Icon(Icons.calendar_today_outlined, size: 16),
-                label: Text(
-                  _date == null
-                      ? 'Reservation date'
-                      : format.formatMediumDate(_date!),
-                ),
-                onPressed: _selectDate,
+              Text(
+                '${format.formatDecimal(results.length)} ${results.length == 1 ? 'reservation' : 'reservations'}',
+                style: theme.textTheme.titleMedium,
               ),
-              if (_date != null)
-                IconButton(
-                  tooltip: 'Clear date filter',
-                  onPressed: () => setState(() => _date = null),
-                  icon: const Icon(Icons.close),
+              OutlinedButton.icon(
+                onPressed: _showFilters,
+                icon: const Icon(Icons.tune_rounded, size: 18),
+                label: Text(
+                  filterLabels.isEmpty
+                      ? 'Filters'
+                      : 'Filters (${filterLabels.length})',
                 ),
+              ),
             ],
           ),
-          DropdownButtonFormField<String>(
-            initialValue: _room ?? '',
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Room type'),
-            items: [
-              const DropdownMenuItem(value: '', child: Text('All room types')),
-              for (final room in widget.property.rooms)
-                DropdownMenuItem(value: room.id, child: Text(room.name)),
-            ],
-            onChanged: (id) => setState(() => _room = id == '' ? null : id),
-          ),
-          const SizedBox(height: 12),
+          if (filterLabels.isNotEmpty || _section == _BookingSection.inHouse)
+            Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (_section == _BookingSection.inHouse)
+                  FilterChip(
+                    label: const Text('Overdue'),
+                    selected: _overdueOnly,
+                    onSelected: (selected) =>
+                        setState(() => _overdueOnly = selected),
+                  ),
+                for (final label in filterLabels) Chip(label: Text(label)),
+              ],
+            ),
+          const SizedBox(height: 10),
           if (results.isEmpty)
-            const Card.outlined(
-              child: ListTile(
-                leading: Icon(Icons.event_available_outlined),
-                title: Text('No matching reservations'),
-                subtitle: Text(
-                  'Change the filters or choose another booking tab.',
+            Card.outlined(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  children: [
+                    Icon(
+                      Icons.event_available_outlined,
+                      size: 32,
+                      color: colors.primary,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'No matching reservations',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      _hasFilters
+                          ? 'Clear your filters to see more reservations.'
+                          : 'Choose another booking tab to see other reservations.',
+                      textAlign: TextAlign.center,
+                    ),
+                    if (_hasFilters)
+                      TextButton(
+                        onPressed: _clearFilters,
+                        child: const Text('Clear filters'),
+                      ),
+                  ],
                 ),
               ),
             ),
           for (final booking in results)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
-              child: _bookingCard(context, booking),
+              child: _bookingCard(context, booking, now),
             ),
         ],
       );
     },
   );
 
-  Future<void> _selectDate() async {
-    final now = DateTime.now();
-    final selected = await showDatePicker(
-      context: context,
-      firstDate: DateTime(now.year - 1),
-      lastDate: DateTime(now.year + 2, 12, 31),
-      initialDate: _date ?? now,
-    );
-    if (mounted && selected != null) setState(() => _date = selected);
+  Future<void> _showFilters() async {
+    var status = _status;
+    var source = _source;
+    var room = _room;
+    var date = _date;
+    final states = _statesFor(_section);
+    final filters =
+        await showModalBottomSheet<
+          (DemoBookingStatus?, DemoBookingSource?, String?, DateTime?)
+        >(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          showDragHandle: true,
+          builder: (context) => StatefulBuilder(
+            builder: (context, update) {
+              final format = MaterialLocalizations.of(context);
+              return SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 12,
+                    children: [
+                      Text(
+                        'Booking filters',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      if (states.length > 1)
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            for (final value in states)
+                              FilterChip(
+                                label: Text(value.label),
+                                selected: status == value,
+                                onSelected: (selected) => update(
+                                  () => status = selected ? value : null,
+                                ),
+                              ),
+                          ],
+                        ),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final value in DemoBookingSource.values)
+                            FilterChip(
+                              label: Text(value.label),
+                              selected: source == value,
+                              onSelected: (selected) => update(
+                                () => source = selected ? value : null,
+                              ),
+                            ),
+                        ],
+                      ),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey(room),
+                        initialValue: room ?? '',
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Room type',
+                        ),
+                        items: [
+                          const DropdownMenuItem(
+                            value: '',
+                            child: Text('All room types'),
+                          ),
+                          for (final value in widget.property.rooms)
+                            DropdownMenuItem(
+                              value: value.id,
+                              child: Text(value.name),
+                            ),
+                        ],
+                        onChanged: (value) =>
+                            update(() => room = value == '' ? null : value),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final now = DateTime.now();
+                          final selected = await showDatePicker(
+                            context: context,
+                            firstDate: DateTime(now.year - 1),
+                            lastDate: DateTime(now.year + 2, 12, 31),
+                            initialDate: date ?? now,
+                          );
+                          if (context.mounted && selected != null) {
+                            update(() => date = selected);
+                          }
+                        },
+                        icon: const Icon(
+                          Icons.calendar_today_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          date == null
+                              ? 'Reservation date'
+                              : format.formatMediumDate(date!),
+                        ),
+                      ),
+                      OverflowBar(
+                        alignment: MainAxisAlignment.end,
+                        spacing: 8,
+                        children: [
+                          TextButton(
+                            onPressed: () => update(() {
+                              status = null;
+                              source = null;
+                              room = null;
+                              date = null;
+                            }),
+                            child: const Text('Reset'),
+                          ),
+                          FilledButton(
+                            onPressed: () => Navigator.pop(context, (
+                              status,
+                              source,
+                              room,
+                              date,
+                            )),
+                            child: const Text('Apply filters'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+    if (!mounted || filters == null) return;
+    setState(() {
+      _status = filters.$1;
+      _source = filters.$2;
+      _room = filters.$3;
+      _date = filters.$4;
+    });
   }
 
-  Widget _bookingCard(BuildContext context, DemoBooking booking) {
+  Widget _bookingCard(BuildContext context, DemoBooking booking, DateTime now) {
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final format = MaterialLocalizations.of(context);
     final draft = booking.details!;
+    final nights = _nights(booking);
     final overdue =
         booking.status == DemoBookingStatus.ongoing &&
-        booking.dates.end.isBefore(DateTime.now());
+        booking.dates.end.isBefore(now);
+    final request = booking.status == DemoBookingStatus.pending;
+    final (statusBackground, statusForeground) = overdue
+        ? (colors.errorContainer, colors.onErrorContainer)
+        : switch (booking.status) {
+            DemoBookingStatus.pending || DemoBookingStatus.awaitingPayment => (
+              colors.tertiaryContainer,
+              colors.onTertiaryContainer,
+            ),
+            DemoBookingStatus.confirmed || DemoBookingStatus.ongoing => (
+              colors.primaryContainer,
+              colors.onPrimaryContainer,
+            ),
+            _ => (colors.surfaceContainerHigh, colors.onSurfaceVariant),
+          };
+
     return Card.outlined(
       margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
       child: Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
               children: [
                 CircleAvatar(
-                  backgroundColor: theme.colorScheme.primaryContainer,
-                  foregroundColor: theme.colorScheme.onPrimaryContainer,
+                  backgroundColor: colors.primaryContainer,
+                  foregroundColor: colors.onPrimaryContainer,
                   child: const Icon(Icons.person_outline),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    draft.traveler,
-                    style: theme.textTheme.titleMedium,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(draft.traveler, style: theme.textTheme.titleMedium),
+                      Text(
+                        '${booking.reference} · ${booking.source.label}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
                   ),
                 ),
-                Text('Rs. ${booking.total}', style: theme.textTheme.labelLarge),
               ],
             ),
-            const SizedBox(height: 6),
-            Text(
-              '${draft.option} · ${draft.inventoryUnits} room(s) · ${_nights(booking)} night(s)',
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                _BookingLabel(
+                  icon: overdue
+                      ? Icons.warning_amber_rounded
+                      : Icons.event_note_outlined,
+                  label: overdue ? 'Overdue' : booking.status.label,
+                  background: statusBackground,
+                  foreground: statusForeground,
+                ),
+                _BookingLabel(
+                  icon: booking.paidAt == null
+                      ? Icons.schedule
+                      : Icons.check_circle_outline,
+                  label: booking.paidAt == null ? 'Unpaid' : 'Demo paid',
+                  background: colors.surfaceContainerLow,
+                  foreground: colors.onSurfaceVariant,
+                ),
+              ],
             ),
+            const SizedBox(height: 12),
+            Text(draft.option, style: theme.textTheme.titleSmall),
             Text(
-              '${format.formatMediumDate(booking.dates.start)} – ${format.formatMediumDate(booking.dates.end)}',
-            ),
-            Text(
-              '${booking.reference} · ${booking.source.label}${draft.guestCount == null ? '' : ' · ${draft.guestCount} guests'}',
+              [
+                if (booking.assignedRoomNumbers.isNotEmpty)
+                  '${booking.assignedRoomNumbers.length == 1 ? 'Room' : 'Rooms'} ${booking.assignedRoomNumbers.join(', ')}'
+                else
+                  '${draft.inventoryUnits} ${draft.inventoryUnits == 1 ? 'room' : 'rooms'}',
+                '$nights ${nights == 1 ? 'night' : 'nights'}',
+                if (draft.guestCount != null)
+                  '${draft.guestCount} ${draft.guestCount == 1 ? 'guest' : 'guests'}',
+              ].join(' · '),
               style: theme.textTheme.bodySmall,
             ),
-            Wrap(
-              spacing: 6,
-              children: [
-                Chip(label: Text(overdue ? 'Overdue' : booking.status.label)),
-                Chip(
-                  label: Text(booking.paidAt == null ? 'Unpaid' : 'Demo paid'),
+            const SizedBox(height: 12),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(SafarCorners.control),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: _BookingStayDate(
+                        label: 'Check-in',
+                        date: booking.dates.start,
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Icon(
+                        Icons.arrow_forward_rounded,
+                        size: 18,
+                        color: colors.primary,
+                      ),
+                    ),
+                    Expanded(
+                      child: _BookingStayDate(
+                        label: 'Check-out',
+                        date: booking.dates.end,
+                      ),
+                    ),
+                  ],
                 ),
-                if (booking.discount > 0)
-                  Chip(label: Text('Saved Rs. ${booking.discount}')),
-              ],
+              ),
             ),
-            OutlinedButton(
-              onPressed: () => Navigator.push<void>(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => _OwnerBookingDetails(
-                    booking: booking,
-                    property: widget.property,
-                    repository: widget.repository,
-                  ),
+            const SizedBox(height: 10),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Rs. ${format.formatDecimal(booking.total)}',
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    if (booking.discount > 0)
+                      Text(
+                        'Saved Rs. ${format.formatDecimal(booking.discount)}',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                  ],
                 ),
-              ),
-              child: Text(
-                booking.status == DemoBookingStatus.pending
-                    ? 'Review Request'
-                    : 'View Booking',
-              ),
+                FilledButton.tonalIcon(
+                  onPressed: () => openOwnerBookingDetails(
+                    context,
+                    booking,
+                    widget.property,
+                    widget.repository,
+                  ),
+                  icon: Icon(
+                    request ? Icons.fact_check_outlined : Icons.chevron_right,
+                  ),
+                  label: Text(request ? 'Review Request' : 'View Booking'),
+                ),
+              ],
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _BookingLabel extends StatelessWidget {
+  const _BookingLabel({
+    required this.icon,
+    required this.label,
+    required this.background,
+    required this.foreground,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color background;
+  final Color foreground;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: BorderRadius.circular(SafarCorners.control),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      child: Wrap(
+        spacing: 5,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Icon(icon, size: 15, color: foreground),
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: foreground),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _BookingStayDate extends StatelessWidget {
+  const _BookingStayDate({required this.label, required this.date});
+
+  final String label;
+  final DateTime date;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final format = MaterialLocalizations.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: theme.textTheme.bodySmall),
+        Text(format.formatMediumDate(date), style: theme.textTheme.labelLarge),
+        Text(
+          format.formatTimeOfDay(TimeOfDay.fromDateTime(date)),
+          style: theme.textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }
@@ -351,6 +721,8 @@ class _OwnerBookingDetails extends StatelessWidget {
     builder: (context, child) {
       final draft = booking.details!;
       final theme = Theme.of(context);
+      final colors = theme.colorScheme;
+      final pending = booking.status == DemoBookingStatus.pending;
       final format = MaterialLocalizations.of(context);
       final room = property.roomFor(booking);
       final available = room == null
@@ -370,12 +742,93 @@ class _OwnerBookingDetails extends StatelessWidget {
                 ? 'Review Request'
                 : 'Booking Details',
           ),
+          actions: [
+            IconButton(
+              tooltip: 'Copy booking reference',
+              icon: const Icon(Icons.copy_outlined),
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: booking.reference));
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Booking reference copied')),
+                  );
+                }
+              },
+            ),
+          ],
         ),
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Text(draft.traveler, style: theme.textTheme.headlineSmall),
-            Text(booking.reference),
+            Card(
+              margin: EdgeInsets.zero,
+              color: colors.primaryContainer,
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SafarPhoto(room?.image ?? draft.service.image, height: 132),
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          booking.status.label,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: colors.onPrimaryContainer,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          draft.traveler,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            color: colors.onPrimaryContainer,
+                          ),
+                        ),
+                        Text(
+                          booking.reference,
+                          style: TextStyle(color: colors.onPrimaryContainer),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (pending) ...[
+              const SizedBox(height: 12),
+              Card(
+                margin: EdgeInsets.zero,
+                color: available >= draft.inventoryUnits
+                    ? colors.surfaceContainerHigh
+                    : colors.errorContainer,
+                child: ListTile(
+                  leading: Icon(
+                    available >= draft.inventoryUnits
+                        ? Icons.event_available_outlined
+                        : Icons.event_busy_outlined,
+                  ),
+                  title: const Text('Availability for these dates'),
+                  subtitle: Text(
+                    '$available available · ${draft.inventoryUnits} requested',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+            if (!pending &&
+                (booking.status == DemoBookingStatus.confirmed ||
+                    booking.status == DemoBookingStatus.ongoing)) ...[
+              const SizedBox(height: 14),
+              OwnerStayActions(
+                booking: booking,
+                property: property,
+                repository: repository,
+              ),
+            ],
+            const SizedBox(height: 16),
+            Text('Stay details', style: theme.textTheme.titleLarge),
             const SizedBox(height: 10),
             Card.outlined(
               child: Column(
@@ -387,25 +840,72 @@ class _OwnerBookingDetails extends StatelessWidget {
                       '${draft.inventoryUnits} room(s) · ${_nights(booking)} night(s)${draft.guestCount == null ? '' : ' · ${draft.guestCount} guests'}',
                     ),
                   ),
-                  ListTile(
-                    leading: const Icon(Icons.login),
-                    title: const Text('Check-in'),
-                    subtitle: Text(timestamp(booking.dates.start)),
-                  ),
-                  ListTile(
-                    leading: const Icon(Icons.logout),
-                    title: const Text('Check-out'),
-                    subtitle: Text(timestamp(booking.dates.end)),
+                  if (property.roomNumbersFor(booking).isNotEmpty)
+                    ListTile(
+                      leading: const Icon(Icons.meeting_room_outlined),
+                      title: const Text('Assigned room numbers'),
+                      subtitle: Text(
+                        property.roomNumbersFor(booking).join(', '),
+                      ),
+                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final width = constraints.maxWidth >= 280
+                            ? (constraints.maxWidth - 8) / 2
+                            : constraints.maxWidth;
+                        return Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final (label, date, icon) in [
+                              ('Check-in', booking.dates.start, Icons.login),
+                              ('Check-out', booking.dates.end, Icons.logout),
+                            ])
+                              SizedBox(
+                                width: width,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: colors.surfaceContainerHigh,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Icon(
+                                          icon,
+                                          size: 18,
+                                          color: colors.primary,
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          label,
+                                          style: theme.textTheme.labelLarge,
+                                        ),
+                                        Text(format.formatMediumDate(date)),
+                                        Text(
+                                          TimeOfDay.fromDateTime(date)
+                                              .format(context),
+                                          style: theme.textTheme.bodySmall,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
                   if (draft.requests.isNotEmpty)
                     ListTile(
                       title: const Text('Special requests'),
                       subtitle: Text(draft.requests),
-                    ),
-                  if (booking.status == DemoBookingStatus.pending)
-                    ListTile(
-                      title: const Text('Availability for these dates'),
-                      subtitle: Text('$available room(s) available'),
                     ),
                 ],
               ),
@@ -429,9 +929,12 @@ class _OwnerBookingDetails extends StatelessWidget {
                       Text(
                         'Additional charges: Rs. ${booking.additionalCharges}',
                       ),
+                    const Divider(),
                     Text(
-                      'Total: Rs. ${booking.total}',
-                      style: theme.textTheme.titleSmall,
+                      '${booking.extensions.isEmpty ? 'Total' : 'Original booking total'}: Rs. ${booking.total}',
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        color: colors.primary,
+                      ),
                     ),
                     Text(
                       booking.paidAt == null
@@ -450,7 +953,7 @@ class _OwnerBookingDetails extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 10),
-            Text('Booking Timeline', style: theme.textTheme.titleMedium),
+            Text('Booking Timeline', style: theme.textTheme.titleLarge),
             for (final (event, time) in [
               ('Booking requested', booking.requestedAt),
               if (booking.acceptedAt case final date?)
@@ -463,6 +966,8 @@ class _OwnerBookingDetails extends StatelessWidget {
                 ('Guest checked out', date),
               if (booking.rejectedAt case final date?)
                 ('Request rejected', date),
+              if (booking.cancelledAt case final date?)
+                ('Booking cancelled', date),
               if (booking.status == DemoBookingStatus.expired &&
                   booking.paymentDeadline != null)
                 ('Payment window expired', booking.paymentDeadline!),
@@ -481,13 +986,11 @@ class _OwnerBookingDetails extends StatelessWidget {
               Text('Guest phone: $phone'),
             if (booking.walkInPayment case final payment?)
               Text('Payment arrangement: ${payment.label}'),
+            if (booking.paymentReference case final reference?)
+              Text('Transfer reference: $reference'),
             if (booking.checkoutCharges > 0)
               Text('Approved checkout charges: PKR ${booking.checkoutCharges}'),
-            OwnerStayActions(
-              booking: booking,
-              property: property,
-              repository: repository,
-            ),
+            StayExtensionSlips(booking: booking),
             if (booking.rejectionReason case final reason?)
               Text('Rejection reason: $reason'),
             OutlinedButton.icon(
@@ -497,7 +1000,7 @@ class _OwnerBookingDetails extends StatelessWidget {
                 builder: (context) => AlertDialog(
                   title: Text(draft.traveler),
                   content: Text(
-                    'No phone or email is stored for this demo traveler.\n\nBooking reference: ${booking.reference}',
+                    '${booking.guestPhone ?? 'No phone or email is stored for this demo traveler.'}\n\nBooking reference: ${booking.reference}',
                   ),
                   actions: [
                     TextButton(
@@ -518,42 +1021,46 @@ class _OwnerBookingDetails extends StatelessWidget {
         ),
         bottomNavigationBar: booking.status != DemoBookingStatus.pending
             ? null
-            : SafeArea(
-                minimum: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  spacing: 8,
-                  children: [
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: theme.colorScheme.error,
+            : Material(
+                color: colors.surface,
+                elevation: 3,
+                child: SafeArea(
+                  minimum: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 8,
+                    children: [
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: theme.colorScheme.error,
+                        ),
+                        onPressed: () => _reject(context),
+                        child: const Text('Reject Request'),
                       ),
-                      onPressed: () => _reject(context),
-                      child: const Text('Reject Request'),
-                    ),
-                    FilledButton(
-                      onPressed: () {
-                        final accepted = repository.acceptStay(
-                          booking,
-                          hasAvailability: () => property.canAccept(
+                      FilledButton(
+                        onPressed: () {
+                          final accepted = repository.acceptStay(
                             booking,
-                            repository,
-                            DateTime.now(),
-                          ),
-                        );
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              accepted
-                                  ? 'Request accepted. The room is held until the payment deadline.'
-                                  : 'This request cannot be accepted. Check the dates and room availability.',
+                            hasAvailability: () => property.canAccept(
+                              booking,
+                              repository,
+                              DateTime.now(),
                             ),
-                          ),
-                        );
-                      },
-                      child: const Text('Accept Request'),
-                    ),
-                  ],
+                          );
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                accepted
+                                    ? 'Request accepted. The room is held until the payment deadline.'
+                                    : 'This request cannot be accepted. Check the dates and room availability.',
+                              ),
+                            ),
+                          );
+                        },
+                        child: const Text('Accept Request'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
       );
