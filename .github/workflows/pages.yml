@@ -3,6 +3,10 @@ name: Deploy Safar Web to GitHub Pages
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'android/**'
+      - 'docs/**'
+      - 'README.md'
   workflow_dispatch:
 
 permissions:
