@@ -1,0 +1,54 @@
+name: Deploy Safar Web to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.3'
+          channel: stable
+          cache: true
+      - name: Resolve dependencies
+        run: flutter pub get --enforce-lockfile
+      - name: Run focused regression tests
+        run: >-
+          flutter test
+          test/authentication_upgrade_test.dart
+          test/social_navigation_test.dart
+          test/web_platform_test.dart
+          test/traveler_live_features_test.dart
+          test/travel_agency_backend_test.dart
+          test/traveler_booking_slip_test.dart
+      - name: Build the web application
+        run: >-
+          flutter build web --release --no-pub --no-wasm-dry-run
+          --base-href=/${{ github.event.repository.name }}/
+          --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Upload the compiled application
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
