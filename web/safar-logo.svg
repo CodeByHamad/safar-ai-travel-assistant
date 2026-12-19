@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <title>Safar mountain route logo</title>
+  <circle cx="64" cy="64" r="61" stroke="#c7fff0" stroke-opacity=".72" stroke-width="1.5"/>
+  <g transform="translate(15 0) scale(.95)" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 73 37 37 51 54 66 32 92 73" stroke="white" stroke-width="5"/>
+    <path d="M18 73 C37 63 55 66 78 73" stroke="#58d4c5" stroke-width="3.2"/>
+    <path d="M12 88 C34 77 51 91 72 75 C84 66 88 51 79 40" stroke="#ff8a3d" stroke-width="4.3"/>
+    <path d="M79 38 C72 29 76 18 85 18 C95 18 98 29 91 38 L85 46 Z" fill="#ff8a3d"/>
+    <circle cx="85" cy="28" r="3.2" fill="white"/>
+  </g>
+  <text x="64" y="112" text-anchor="middle" fill="white" font-family="Arial,sans-serif" font-weight="800" font-size="24">Safar</text>
+</svg>

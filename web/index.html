@@ -18,21 +18,45 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="Discover stays, rental cars and tours with Safar Travel Assistant.">
+  <meta name="theme-color" content="#092d2e">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="safar_ai">
-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <meta name="apple-mobile-web-app-title" content="Safar">
 
   <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
+  <link rel="icon" type="image/svg+xml" href="safar-logo.svg"/>
 
-  <title>safar_ai</title>
+  <title>Safar - Travel Assistant</title>
   <link rel="manifest" href="manifest.json">
+  <style>
+    html, body { margin: 0; background: #092d2e; }
+    #safar-loading { position: fixed; inset: 0; z-index: 9999; display: grid; place-content: center; text-align: center; padding: 24px; color: #f5fffc; font-family: system-ui, sans-serif; background: radial-gradient(ellipse at 50% 30%, #145557, #092d2e 70%); }
+    #safar-loading img { width: 148px; height: 148px; margin: 0 auto 24px; }
+    #safar-loading h1 { margin: 0 0 10px; font-size: 34px; letter-spacing: -.8px; }
+    #safar-loading p { max-width: 340px; margin: 8px auto; color: #c7fff0; line-height: 1.5; }
+    .safar-progress { width: 180px; height: 4px; margin: 24px auto; overflow: hidden; border-radius: 8px; background: #ffffff24; }
+    .safar-progress::after { content: ''; display: block; width: 45%; height: 100%; border-radius: 8px; background: #ff8a3d; animation: safar-travel 1.4s ease-in-out infinite alternate; }
+    #safar-retry { margin: 16px auto 0; padding: 12px 24px; border: 0; border-radius: 12px; background: #c7fff0; color: #092d2e; font: 700 15px system-ui, sans-serif; cursor: pointer; }
+    #safar-retry:hover { background: white; }
+    #safar-retry:focus-visible { outline: 3px solid #ff8a3d; outline-offset: 4px; }
+    @keyframes safar-travel { from { transform: translateX(0); } to { transform: translateX(125%); } }
+    @media (prefers-reduced-motion: reduce) { .safar-progress::after { animation: none; width: 100%; } }
+  </style>
 </head>
 <body>
+  <div id="safar-loading" role="status" aria-live="polite">
+    <img src="safar-logo.svg" alt="Safar logo">
+    <h1>Your journey starts here.</h1>
+    <p>Discover stays, rental cars and experiences across Pakistan.</p>
+    <div class="safar-progress" aria-hidden="true"></div>
+    <p id="safar-loading-status">Getting Safar ready...</p>
+    <button id="safar-retry" hidden onclick="window.location.reload()">Try Again</button>
+  </div>
+  <noscript>Safar needs JavaScript enabled to run. Please enable it and reload this page.</noscript>
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

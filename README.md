@@ -22,6 +22,10 @@ Email/password supports all roles. Google sign-in supports Travelers. Apple code
 
 Actual browser screenshots. Dashboard screenshots use the explicitly selectable **Explore demo** mode and sample data, not live customer bookings.
 
+The `feature-ui` change adds a branded browser loading screen, visible progress, reduced-motion support and a retry action. It waits for Flutter's first frame before revealing the app.
+
+![Safar browser launch screen](docs/screenshots/web-launch.png)
+
 | Role selection | Traveler login |
 | --- | --- |
 | ![Role selection](docs/screenshots/role-selection.png) | ![Traveler login](docs/screenshots/traveler-login.png) |
