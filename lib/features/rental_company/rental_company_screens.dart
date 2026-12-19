@@ -1,10 +1,302 @@
+import '../../core/platform/safar_method_channel.dart';
+import '../traveler/provider_reviews.dart';
+import '../bookings/booking_model.dart' show ReservationKind;
+import '../traveler/public_provider_repository.dart';
+
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/theme/safar_tokens.dart';
 import '../../core/widgets/safar_photo.dart';
 import 'rental_company_models.dart';
 import 'rental_company_repository.dart';
+import '../auth/registration_cover_uploader.dart';
+
+class RentalBookingQrScanner extends StatefulWidget {
+  const RentalBookingQrScanner({super.key, required this.repository});
+  final RentalCompanyRepository repository;
+
+  @override
+  State<RentalBookingQrScanner> createState() => _RentalBookingQrScannerState();
+}
+
+class _RentalBookingQrScannerState extends State<RentalBookingQrScanner> {
+  final _scanner = MobileScannerController(formats: [BarcodeFormat.qrCode]);
+  final _reference = TextEditingController();
+  bool _cameraOn = false;
+  bool _openingBooking = false;
+  String? _message;
+
+  @override
+  void dispose() {
+    _scanner.dispose();
+    _reference.dispose();
+    super.dispose();
+  }
+
+  RentalBooking? _findBooking(String rawValue) {
+    var value = rawValue.trim();
+    value = value.replaceFirst(
+      RegExp(r'^(SAFAR-RENTAL:|SAFAR:)', caseSensitive: false),
+      '',
+    );
+    for (final booking in widget.repository.bookings) {
+      if (booking.id.toLowerCase() == value.toLowerCase()) return booking;
+    }
+    return null;
+  }
+
+  Future<void> _lookup(String value) async {
+    if (_openingBooking || value.trim().isEmpty) return;
+    final booking = _findBooking(value);
+    if (booking == null) {
+      setState(
+        () => _message = 'No rental booking matches that QR or reference.',
+      );
+      return;
+    }
+    _openingBooking = true;
+    if (_cameraOn) {
+      setState(() => _cameraOn = false);
+      await _scanner.stop();
+    }
+    if (!mounted) return;
+    setState(() => _message = null);
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => RentalBookingDetails(
+          repository: widget.repository,
+          bookingId: booking.id,
+        ),
+      ),
+    );
+    _openingBooking = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final type = Theme.of(context).textTheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Scan Booking QR')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            margin: EdgeInsets.zero,
+            color: const Color(0xFF0B3F46),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 242,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final side = (constraints.maxWidth - 40).clamp(
+                        0.0,
+                        182.0,
+                      );
+                      final window = Rect.fromCenter(
+                        center: Offset(
+                          constraints.maxWidth / 2,
+                          constraints.maxHeight / 2,
+                        ),
+                        width: side,
+                        height: side,
+                      );
+                      return Stack(
+                        clipBehavior: Clip.hardEdge,
+                        children: [
+                          if (_cameraOn)
+                            Positioned.fill(
+                              child: MobileScanner(
+                                controller: _scanner,
+                                scanWindow: window,
+                                errorBuilder: (context, error) =>
+                                    const ColoredBox(
+                                      color: Color(0xFF0B3F46),
+                                      child: Center(
+                                        child: Padding(
+                                          padding: EdgeInsets.all(24),
+                                          child: Text(
+                                            'Camera unavailable. Allow camera access or enter the booking reference below.',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                onDetect: (capture) {
+                                  final value =
+                                      capture.barcodes.firstOrNull?.rawValue;
+                                  if (value != null) _lookup(value);
+                                },
+                              ),
+                            ),
+                          Positioned.fromRect(
+                            rect: window,
+                            child: IgnorePointer(
+                              child: _RentalScanFrame(cameraOn: _cameraOn),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        _cameraOn
+                            ? 'Align the rental booking QR inside the frame'
+                            : 'Scan a customer booking pass',
+                        style: type.titleMedium?.copyWith(color: Colors.white),
+                      ),
+                      if (!_cameraOn)
+                        const Text(
+                          'Scan the Safar rental booking QR to open its details.',
+                          style: TextStyle(color: Color(0xFFD5F1F3)),
+                        ),
+                      const SizedBox(height: 12),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton.tonalIcon(
+                          onPressed: () async {
+                            setState(() => _cameraOn = !_cameraOn);
+                            if (_cameraOn) {
+                              await _scanner.start();
+                            } else {
+                              await _scanner.stop();
+                            }
+                          },
+                          icon: Icon(
+                            _cameraOn
+                                ? Icons.videocam_off_outlined
+                                : Icons.camera_alt_outlined,
+                          ),
+                          label: Text(
+                            _cameraOn ? 'Close camera' : 'Open camera',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card.outlined(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('Enter booking reference', style: type.titleLarge),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Use this if the customer cannot show their QR.',
+                    style: type.bodySmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _reference,
+                    textCapitalization: TextCapitalization.characters,
+                    decoration: const InputDecoration(
+                      labelText: 'Booking reference',
+                      hintText: 'SF-24081',
+                      prefixIcon: Icon(Icons.confirmation_number_outlined),
+                    ),
+                    onSubmitted: _lookup,
+                  ),
+                  if (_message != null) ...[
+                    const SizedBox(height: 8),
+                    Text(_message!, style: TextStyle(color: colors.error)),
+                  ],
+                  const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: _openingBooking
+                        ? null
+                        : () => _lookup(_reference.text),
+                    icon: const Icon(Icons.search_rounded),
+                    label: const Text('Find booking'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RentalScanFrame extends StatelessWidget {
+  const _RentalScanFrame({required this.cameraOn});
+  final bool cameraOn;
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    painter: _RentalScanFramePainter(
+      cameraOn ? Colors.white : const Color(0xFFC7FFF0),
+    ),
+    child: const SizedBox.expand(),
+  );
+}
+
+class _RentalScanFramePainter extends CustomPainter {
+  const _RentalScanFramePainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    const length = 28.0;
+    const radius = 12.0;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    final path = Path()
+      ..moveTo(0, length)
+      ..lineTo(0, radius)
+      ..quadraticBezierTo(0, 0, radius, 0)
+      ..moveTo(size.width - length, 0)
+      ..lineTo(size.width - radius, 0)
+      ..quadraticBezierTo(size.width, 0, size.width, radius)
+      ..moveTo(size.width, size.height - length)
+      ..lineTo(size.width, size.height - radius)
+      ..quadraticBezierTo(
+        size.width,
+        size.height,
+        size.width - radius,
+        size.height,
+      )
+      ..moveTo(length, size.height)
+      ..lineTo(radius, size.height)
+      ..quadraticBezierTo(0, size.height, 0, size.height - radius)
+      ..moveTo(0, size.height - length)
+      ..lineTo(0, length);
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RentalScanFramePainter oldDelegate) =>
+      oldDelegate.color != color;
+}
 
 void _push(BuildContext context, Widget page) =>
     Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
@@ -16,15 +308,20 @@ String _shortDateTime(DateTime d) =>
     '${_shortDate(d)} Â· ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
 
 class RentalFleetScreen extends StatefulWidget {
-  const RentalFleetScreen({super.key, required this.repository});
+  const RentalFleetScreen({
+    super.key,
+    required this.repository,
+    this.initialFilter = 'All',
+  });
   final RentalCompanyRepository repository;
+  final String initialFilter;
 
   @override
   State<RentalFleetScreen> createState() => _RentalFleetScreenState();
 }
 
 class _RentalFleetScreenState extends State<RentalFleetScreen> {
-  String _filter = 'All';
+  late String _filter = widget.initialFilter;
   String _category = 'All types';
   String _query = '';
   final _search = TextEditingController();
@@ -34,6 +331,7 @@ class _RentalFleetScreenState extends State<RentalFleetScreen> {
     'Reserved',
     'Rented',
     'Maintenance',
+    'Service due',
   ];
 
   @override
@@ -61,8 +359,13 @@ class _RentalFleetScreenState extends State<RentalFleetScreen> {
         final allVehicles = widget.repository.vehicles;
         final ready = widget.repository.count(RentalVehicleStatus.available);
         final cars = allVehicles.where((vehicle) {
-          final matchesStatus =
-              _filter == 'All' || vehicle.status.label == _filter;
+          final matchesStatus = switch (_filter) {
+            'All' => true,
+            'Service due' =>
+              vehicle.status != RentalVehicleStatus.maintenance &&
+                  vehicle.odometer - vehicle.lastServiceOdometer >= 7000,
+            _ => vehicle.status.label == _filter,
+          };
           final matchesCategory =
               _category == 'All types' || vehicle.category == _category;
           final query = _query.trim().toLowerCase();
@@ -594,7 +897,7 @@ class RentalVehicleEditor extends StatefulWidget {
 }
 
 class _RentalVehicleEditorState extends State<RentalVehicleEditor> {
-  static const _photoPicker = MethodChannel('safar/room_photos');
+  static const _photoPicker = SafarMethodChannel('safar/room_photos');
   final _form = GlobalKey<FormState>();
   late final RentalVehicle? _original = widget.vehicleId == null
       ? null
@@ -615,6 +918,9 @@ class _RentalVehicleEditorState extends State<RentalVehicleEditor> {
   late final _mileage = TextEditingController(
     text: _original?.mileage ?? '12 km/L',
   );
+  late final _vehicleDescription = TextEditingController(
+    text: _original?.description,
+  );
   late String _category = _original?.category ?? 'SUV';
   late String _transmission = _original?.transmission ?? 'Automatic';
   late String _fuel = _original?.fuel ?? 'Petrol';
@@ -623,6 +929,9 @@ class _RentalVehicleEditorState extends State<RentalVehicleEditor> {
     ...?_original?.photos.where((photo) => photo != _original.image).take(4),
   ];
   bool _pickingPhoto = false;
+  bool _savingVehicle = false;
+  late final String _vehicleId =
+      _original?.id ?? widget.repository.newVehicleId();
   late RentalVehicleStatus _status =
       _original?.status ?? RentalVehicleStatus.available;
   late final Set<String> _features = {...?_original?.features};
@@ -640,6 +949,7 @@ class _RentalVehicleEditorState extends State<RentalVehicleEditor> {
       _price,
       _deposit,
       _mileage,
+      _vehicleDescription,
     ]) {
       x.dispose();
     }
@@ -650,7 +960,10 @@ class _RentalVehicleEditorState extends State<RentalVehicleEditor> {
       value == null || value.trim().isEmpty ? 'Required' : null;
 
   Future<void> _pickVehiclePhoto({required bool cover}) async {
-    if (_pickingPhoto || (!cover && _detailPhotos.length >= 4)) return;
+    if (_pickingPhoto ||
+        _savingVehicle ||
+        (!cover && _detailPhotos.length >= 4))
+      return;
     setState(() => _pickingPhoto = true);
     try {
       final path = await _photoPicker.invokeMethod<String>('pickRoomPhoto');
@@ -859,6 +1172,17 @@ class _RentalVehicleEditorState extends State<RentalVehicleEditor> {
             ],
           ),
           const SizedBox(height: 22),
+          TextFormField(
+            controller: _vehicleDescription,
+            maxLines: 4,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              labelText: 'About Vehicle',
+              hintText: 'Describe this vehicle and its condition',
+              alignLabelWithHint: true,
+            ),
+          ),
+          const SizedBox(height: 16),
           Text('Vehicle photos', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 4),
           Text(
@@ -980,9 +1304,15 @@ class _RentalVehicleEditorState extends State<RentalVehicleEditor> {
             ),
           const SizedBox(height: 18),
           FilledButton.icon(
-            onPressed: _save,
+            onPressed: _pickingPhoto || _savingVehicle ? null : _save,
             icon: const Icon(Icons.check),
-            label: Text(_original == null ? 'Save vehicle' : 'Save changes'),
+            label: Text(
+              _savingVehicle
+                  ? 'Saving vehicle…'
+                  : _original == null
+                  ? 'Save vehicle'
+                  : 'Save changes',
+            ),
           ),
         ],
       ),
@@ -1002,8 +1332,10 @@ class _RentalVehicleEditorState extends State<RentalVehicleEditor> {
         .toList(),
     onChanged: (v) => v == null ? null : onChanged(v),
   );
-  void _save() {
-    if (!_form.currentState!.validate()) return;
+  Future<void> _save() async {
+    if (_pickingPhoto || _savingVehicle || !_form.currentState!.validate()) {
+      return;
+    }
     if (_image == null || _detailPhotos.isEmpty) {
       _snack(
         context,
@@ -1014,8 +1346,9 @@ class _RentalVehicleEditorState extends State<RentalVehicleEditor> {
     final n = int.tryParse(_price.text) ?? 0;
     final original = _original;
     final v = RentalVehicle(
-      id: original?.id ?? widget.repository.nextId('v'),
+      id: _vehicleId,
       name: _name.text.trim(),
+      description: _vehicleDescription.text.trim(),
       make: _make.text.trim(),
       model: _model.text.trim(),
       year: int.tryParse(_year.text) ?? DateTime.now().year,
@@ -1036,103 +1369,189 @@ class _RentalVehicleEditorState extends State<RentalVehicleEditor> {
       odometer: original?.odometer ?? 0,
       lastServiceOdometer: original?.lastServiceOdometer ?? 0,
     );
-    original == null
-        ? widget.repository.addVehicle(v)
-        : widget.repository.updateVehicle(v);
+    setState(() => _savingVehicle = true);
+    try {
+      await widget.repository.saveVehicle(v);
+    } catch (error) {
+      if (mounted) {
+        _snack(context, widget.repository.vehicleSaveErrorMessage(error));
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _savingVehicle = false);
+    }
+    if (!mounted) return;
     Navigator.pop(context);
   }
 }
 
-void _showVehicleGallery(
-  BuildContext context,
-  List<String> photos, {
-  int initialIndex = 0,
-}) {
-  var selected = initialIndex;
-  showDialog<void>(
-    context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, update) => Dialog(
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: InteractiveViewer(
-                maxScale: 4,
-                child: SafarPhoto(
-                  photos[selected],
-                  width: double.infinity,
-                  fit: BoxFit.contain,
-                ),
-              ),
-            ),
-            if (photos.length > 1)
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  IconButton(
-                    tooltip: 'Previous photo',
-                    onPressed: selected > 0
-                        ? () => update(() => selected--)
-                        : null,
-                    icon: const Icon(Icons.chevron_left),
-                  ),
-                  Text('${selected + 1} / ${photos.length}'),
-                  IconButton(
-                    tooltip: 'Next photo',
-                    onPressed: selected + 1 < photos.length
-                        ? () => update(() => selected++)
-                        : null,
-                    icon: const Icon(Icons.chevron_right),
-                  ),
-                ],
-              ),
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
-            ),
-          ],
-        ),
+class _RentalPhoto extends StatelessWidget {
+  const _RentalPhoto({
+    required this.photos,
+    required this.index,
+    required this.vehicleName,
+    this.banner = false,
+    this.badge,
+  });
+
+  final List<String> photos;
+  final int index;
+  final String vehicleName;
+  final bool banner;
+  final Widget? badge;
+
+  void _preview(BuildContext context) => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (context) => _VehiclePhotoGallery(
+        photos: photos,
+        initialIndex: index,
+        vehicleName: vehicleName,
       ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => Material(
+    borderRadius: BorderRadius.circular(
+      banner ? SafarCorners.feature : SafarCorners.control,
+    ),
+    clipBehavior: Clip.antiAlias,
+    child: Stack(
+      children: [
+        AspectRatio(
+          aspectRatio: banner ? 1.65 : 1.35,
+          child: SafarPhoto(photos[index], fit: BoxFit.cover),
+        ),
+        if (badge case final badge?)
+          PositionedDirectional(top: 12, start: 12, child: badge),
+        Positioned.fill(
+          child: Material(
+            type: MaterialType.transparency,
+            child: Semantics(
+              label: 'Open photo ${index + 1} of ${photos.length}',
+              button: true,
+              child: InkWell(onTap: () => _preview(context)),
+            ),
+          ),
+        ),
+      ],
     ),
   );
 }
 
-class _RentalPhoto extends StatelessWidget {
-  const _RentalPhoto({required this.photos, required this.index});
+class _VehiclePhotoGallery extends StatefulWidget {
+  const _VehiclePhotoGallery({
+    required this.photos,
+    required this.initialIndex,
+    required this.vehicleName,
+  });
 
   final List<String> photos;
-  final int index;
+  final int initialIndex;
+  final String vehicleName;
 
-  void _preview(BuildContext context) {
-    _showVehicleGallery(context, photos, initialIndex: index);
+  @override
+  State<_VehiclePhotoGallery> createState() => _VehiclePhotoGalleryState();
+}
+
+class _VehiclePhotoGalleryState extends State<_VehiclePhotoGallery> {
+  late int _selected = widget.initialIndex;
+  late final PageController _pages = PageController(initialPage: _selected);
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _goTo(int index) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pages.jumpToPage(index);
+    } else {
+      _pages.animateToPage(
+        index,
+        duration: SafarMotion.transition,
+        curve: SafarMotion.enterCurve,
+      );
+    }
   }
 
   @override
-  Widget build(BuildContext context) => Material(
-    borderRadius: BorderRadius.circular(SafarCorners.control),
-    clipBehavior: Clip.antiAlias,
-    child: InkWell(
-      onTap: () => _preview(context),
-      child: Stack(
-        children: [
-          SafarPhoto(
-            photos[index],
-            width: double.infinity,
-            height: 112,
-            semanticLabel: 'Vehicle photo',
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.black,
+    appBar: AppBar(
+      backgroundColor: Colors.black,
+      foregroundColor: Colors.white,
+      title: Text(
+        widget.vehicleName,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      actions: [
+        Padding(
+          padding: const EdgeInsetsDirectional.only(end: 16),
+          child: Text(
+            '${_selected + 1} / ${widget.photos.length}',
+            style: const TextStyle(color: Colors.white),
           ),
-          PositionedDirectional(
-            bottom: 7,
-            end: 7,
-            child: CircleAvatar(
-              radius: 15,
-              backgroundColor: Colors.black54,
-              foregroundColor: Colors.white,
-              child: const Icon(Icons.zoom_in, size: 17),
+        ),
+      ],
+    ),
+    body: SafeArea(
+      top: false,
+      child: Column(
+        children: [
+          Expanded(
+            child: PageView.builder(
+              controller: _pages,
+              itemCount: widget.photos.length,
+              onPageChanged: (index) => setState(() => _selected = index),
+              itemBuilder: (context, index) => SizedBox.expand(
+                child: SafarPhoto(
+                  widget.photos[index],
+                  fit: BoxFit.contain,
+                  semanticLabel:
+                      'Vehicle photo ${index + 1} of ${widget.photos.length}',
+                ),
+              ),
             ),
           ),
+          if (widget.photos.length > 1)
+            SizedBox(
+              height: 74,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                itemCount: widget.photos.length,
+                separatorBuilder: (context, index) => const SizedBox(width: 8),
+                itemBuilder: (context, index) => Semantics(
+                  selected: index == _selected,
+                  button: true,
+                  label: 'Show photo ${index + 1}',
+                  child: InkWell(
+                    onTap: () => _goTo(index),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      width: 70,
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: index == _selected
+                              ? Colors.white
+                              : Colors.white24,
+                          width: 2,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: SafarPhoto(widget.photos[index]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     ),
@@ -1144,11 +1563,13 @@ class _RentalDetailSection extends StatelessWidget {
     required this.title,
     required this.icon,
     required this.children,
+    this.subtitle,
   });
 
   final String title;
   final IconData icon;
   final List<Widget> children;
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -1160,6 +1581,7 @@ class _RentalDetailSection extends StatelessWidget {
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
           children: [
             Row(
               children: [
@@ -1173,7 +1595,15 @@ class _RentalDetailSection extends StatelessWidget {
                 Expanded(child: Text(title, style: theme.textTheme.titleLarge)),
               ],
             ),
-            const SizedBox(height: 10),
+            if (subtitle != null) ...[
+              const SizedBox(height: 4),
+              Text(
+                subtitle!,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
             ...children,
           ],
         ),
@@ -1193,23 +1623,29 @@ class _RentalFact extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      constraints: const BoxConstraints(minHeight: 84),
-      padding: const EdgeInsets.all(10),
+      constraints: const BoxConstraints(minHeight: 96),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(SafarCorners.control),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 4,
         children: [
           Icon(icon, size: 18, color: theme.colorScheme.primary),
-          const SizedBox(height: 4),
-          Text(label, style: theme.textTheme.labelMedium),
+          Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
           Text(
             value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.titleSmall,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
           ),
         ],
       ),
@@ -1321,7 +1757,7 @@ class _VehicleBookingCard extends StatelessWidget {
                     child: _bookingDateColumn(
                       context,
                       icon: Icons.login_rounded,
-                      label: 'Check-in',
+                      label: 'Pickup',
                       date: dateAndTime(booking.start),
                       location: booking.pickup,
                     ),
@@ -1331,7 +1767,7 @@ class _VehicleBookingCard extends StatelessWidget {
                     child: _bookingDateColumn(
                       context,
                       icon: Icons.logout_rounded,
-                      label: 'Check-out',
+                      label: 'Return',
                       date: dateAndTime(booking.end),
                       location: booking.dropoff,
                     ),
@@ -1442,105 +1878,45 @@ class RentalVehicleDetails extends StatelessWidget {
       }.take(4).toList();
       final gallery = [v.image, ...detailPhotos];
       final children = <Widget>[
-        Material(
-          borderRadius: BorderRadius.circular(SafarCorners.feature),
-          clipBehavior: Clip.antiAlias,
-          child: SizedBox(
-            height: 230,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Hero(tag: 'rental-vehicle-${v.id}', child: SafarPhoto(v.image)),
-                const DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.transparent, Color(0xD0002026)],
-                      stops: [0.34, 1],
+        _RentalPhoto(
+          photos: gallery,
+          index: 0,
+          banner: true,
+          vehicleName: v.name,
+          badge: _vehicleStatusBadge(context, v),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 16, 4, 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 6,
+            children: [
+              Text(
+                v.name,
+                style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              Text.rich(
+                TextSpan(
+                  text: 'Rs. ' + _cash(v.dailyRate),
+                  children: [
+                    TextSpan(
+                      text: '  / day',
+                      style: t.bodyMedium?.copyWith(color: c.onSurfaceVariant),
                     ),
-                  ),
+                  ],
                 ),
-                PositionedDirectional(
-                  top: 12,
-                  start: 12,
-                  child: _vehicleStatusBadge(context, v),
+                style: t.titleLarge?.copyWith(
+                  color: c.primary,
+                  fontWeight: FontWeight.w800,
                 ),
-                PositionedDirectional(
-                  bottom: 12,
-                  start: 16,
-                  end: 16,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              v.name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.headlineSmall?.copyWith(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                                height: 1.05,
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              '${v.year} ${v.make} ${v.model}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: t.bodyMedium?.copyWith(
-                                color: Colors.white.withValues(alpha: .9),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton.tonalIcon(
-                        style: FilledButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          backgroundColor: c.surface.withValues(alpha: .95),
-                          foregroundColor: c.primary,
-                        ),
-                        onPressed: () => _showVehicleGallery(context, gallery),
-                        icon: const Icon(
-                          Icons.photo_library_outlined,
-                          size: 17,
-                        ),
-                        label: Text(
-                          detailPhotos.isEmpty ? 'Picture' : 'Pictures',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
         _RentalDetailSection(
           title: 'Vehicle details',
           icon: Icons.directions_car_outlined,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Rs ${_cash(v.dailyRate)}',
-                    style: t.headlineSmall?.copyWith(
-                      color: c.primary,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                Text('/ day', style: t.bodyMedium),
-              ],
-            ),
             Text(
               'Rs ${_cash(v.deposit)} refundable deposit',
               style: t.bodySmall?.copyWith(color: c.onSurfaceVariant),
@@ -1584,7 +1960,19 @@ class RentalVehicleDetails extends StatelessWidget {
           ],
         ),
         _RentalDetailSection(
-          title: 'Specifications',
+          title: 'About Vehicle',
+          icon: Icons.info_outline_rounded,
+          children: [
+            Text(
+              v.description.trim().isEmpty
+                  ? 'No vehicle description has been added yet.'
+                  : v.description,
+              style: t.bodyMedium?.copyWith(height: 1.6),
+            ),
+          ],
+        ),
+        _RentalDetailSection(
+          title: 'Amenities & Specifications',
           icon: Icons.tune_rounded,
           children: [
             Wrap(
@@ -1608,7 +1996,10 @@ class RentalVehicleDetails extends StatelessWidget {
               ],
             ),
             if (v.features.isNotEmpty) ...[
-              Text('Included features', style: t.titleSmall),
+              Text(
+                'Included Features',
+                style: t.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+              ),
               Wrap(
                 spacing: 8,
                 runSpacing: 4,
@@ -1636,43 +2027,25 @@ class RentalVehicleDetails extends StatelessWidget {
                   child: Row(
                     children: [
                       Expanded(
-                        child: _RentalPhoto(photos: gallery, index: index + 1),
+                        child: _RentalPhoto(
+                          photos: gallery,
+                          index: index + 1,
+                          vehicleName: v.name,
+                        ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: index + 1 < detailPhotos.length
-                            ? _RentalPhoto(photos: gallery, index: index + 2)
+                            ? _RentalPhoto(
+                                photos: gallery,
+                                index: index + 2,
+                                vehicleName: v.name,
+                              )
                             : const SizedBox(height: 112),
                       ),
                     ],
                   ),
                 ),
-          ],
-        ),
-        _RentalDetailSection(
-          title: 'Current Booking',
-          icon: Icons.directions_car_filled_outlined,
-          children: [
-            if (currentBookings.isEmpty)
-              const _VehicleBookingEmptyState(
-                message: 'No customer is currently using this vehicle.',
-              )
-            else
-              for (final booking in currentBookings)
-                _VehicleBookingCard(repository: repository, booking: booking),
-          ],
-        ),
-        _RentalDetailSection(
-          title: 'Upcoming Bookings',
-          icon: Icons.event_available_outlined,
-          children: [
-            if (upcomingBookings.isEmpty)
-              const _VehicleBookingEmptyState(
-                message: 'There are no upcoming confirmed bookings.',
-              )
-            else
-              for (final booking in upcomingBookings)
-                _VehicleBookingCard(repository: repository, booking: booking),
           ],
         ),
         _RentalDetailSection(
@@ -1708,6 +2081,32 @@ class RentalVehicleDetails extends StatelessWidget {
                 label: const Text('Schedule maintenance'),
               ),
             ),
+          ],
+        ),
+        _RentalDetailSection(
+          title: 'Current Booking',
+          icon: Icons.directions_car_filled_outlined,
+          children: [
+            if (currentBookings.isEmpty)
+              const _VehicleBookingEmptyState(
+                message: 'No customer is currently using this vehicle.',
+              )
+            else
+              for (final booking in currentBookings)
+                _VehicleBookingCard(repository: repository, booking: booking),
+          ],
+        ),
+        _RentalDetailSection(
+          title: 'Upcoming Bookings',
+          icon: Icons.event_available_outlined,
+          children: [
+            if (upcomingBookings.isEmpty)
+              const _VehicleBookingEmptyState(
+                message: 'There are no upcoming confirmed bookings.',
+              )
+            else
+              for (final booking in upcomingBookings)
+                _VehicleBookingCard(repository: repository, booking: booking),
           ],
         ),
         const SizedBox(height: 8),
@@ -1777,26 +2176,45 @@ class RentalVehicleDetails extends StatelessWidget {
     );
     if (s != null) {
       repository.setVehicleStatus(v.id, s);
+      if (!await repository.flushPersistence() && context.mounted) {
+        _snack(
+          context,
+          'Vehicle status could not be saved. Check your connection and try again.',
+        );
+      }
     }
   }
 }
 
 class RentalBookingsScreen extends StatefulWidget {
-  const RentalBookingsScreen({super.key, required this.repository});
+  const RentalBookingsScreen({
+    super.key,
+    required this.repository,
+    this.initialFilter,
+    this.overdueOnly = false,
+  });
   final RentalCompanyRepository repository;
+  final RentalBookingStatus? initialFilter;
+  final bool overdueOnly;
   @override
   State<RentalBookingsScreen> createState() => _RentalBookingsScreenState();
 }
 
 class _RentalBookingsScreenState extends State<RentalBookingsScreen> {
-  RentalBookingStatus? _filter;
+  late RentalBookingStatus? _filter = widget.initialFilter;
+  late bool _showOverdue = widget.overdueOnly;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.repository,
     builder: (context, _) {
       final all =
           widget.repository.bookings
-              .where((b) => _filter == null || b.status == _filter)
+              .where(
+                (b) => _showOverdue
+                    ? (b.status == RentalBookingStatus.active &&
+                          b.end.isBefore(DateTime.now()))
+                    : (_filter == null || b.status == _filter),
+              )
               .toList()
             ..sort((a, b) => b.start.compareTo(a.start));
       return CustomScrollView(
@@ -1840,8 +2258,20 @@ class _RentalBookingsScreenState extends State<RentalBookingsScreen> {
                 children: [
                   FilterChip(
                     label: const Text('All'),
-                    selected: _filter == null,
-                    onSelected: (_) => setState(() => _filter = null),
+                    selected: _filter == null && !_showOverdue,
+                    onSelected: (_) => setState(() {
+                      _filter = null;
+                      _showOverdue = false;
+                    }),
+                  ),
+                  const SizedBox(width: 7),
+                  FilterChip(
+                    label: const Text('Overdue'),
+                    selected: _showOverdue,
+                    onSelected: (_) => setState(() {
+                      _filter = null;
+                      _showOverdue = true;
+                    }),
                   ),
                   const SizedBox(width: 7),
                   for (final status in RentalBookingStatus.values)
@@ -1850,7 +2280,10 @@ class _RentalBookingsScreenState extends State<RentalBookingsScreen> {
                       child: FilterChip(
                         label: Text(status.label),
                         selected: _filter == status,
-                        onSelected: (_) => setState(() => _filter = status),
+                        onSelected: (_) => setState(() {
+                          _filter = status;
+                          _showOverdue = false;
+                        }),
                       ),
                     ),
                 ],
@@ -2227,7 +2660,16 @@ class RentalBookingDetails extends StatelessWidget {
                   context,
                   'Reject request?',
                   'The customer request will be marked rejected.',
-                  () => repository.reject(b.id),
+                  () async {
+                    repository.reject(b.id);
+                    if (!await repository.flushPersistence() &&
+                        context.mounted) {
+                      _snack(
+                        context,
+                        'Booking update could not be saved. Check your connection and try again.',
+                      );
+                    }
+                  },
                 ),
                 child: const Text('Reject'),
               ),
@@ -2235,13 +2677,60 @@ class RentalBookingDetails extends StatelessWidget {
             const SizedBox(width: 9),
             Expanded(
               child: FilledButton(
-                onPressed: () {
-                  final ok = repository.accept(b.id);
-                  if (!ok)
-                    _snack(context, 'Vehicle is unavailable for these dates.');
+                onPressed: () async {
+                  try {
+                    final ok = await repository.acceptPersisted(b.id);
+                    if (!ok && context.mounted) {
+                      _snack(context, 'This vehicle is no longer available.');
+                    }
+                  } catch (_) {
+                    if (context.mounted) {
+                      _snack(
+                        context,
+                        'Approval could not be saved. Please retry.',
+                      );
+                    }
+                  }
                 },
                 child: const Text('Accept booking'),
               ),
+            ),
+          ],
+        );
+      case RentalBookingStatus.awaitingPayment:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Request approved. Awaiting payment confirmation.'),
+            FilledButton.icon(
+              onPressed: () => _confirm(context, 'Confirm payment received?', 'Confirm only after checking that the customer payment reached the company account.', () async {
+                try {
+                  final saved = await repository.verifyPayment(b.id);
+                  if (!saved && context.mounted) {
+                    _snack(context, 'Payment confirmation could not be saved.');
+                  }
+                } catch (_) {
+                  if (context.mounted)
+                    _snack(
+                      context,
+                      'Payment confirmation failed. Please retry.',
+                    );
+                }
+              }),
+              icon: const Icon(Icons.verified_outlined),
+              label: const Text('Confirm Payment Received'),
+            ),
+            TextButton(
+              onPressed: () => _confirm(
+                context,
+                'Cancel this booking?',
+                'This releases the reserved vehicle.',
+                () async {
+                  repository.cancel(b.id);
+                  await repository.flushPersistence();
+                },
+              ),
+              child: const Text('Cancel Booking'),
             ),
           ],
         );
@@ -2262,12 +2751,15 @@ class RentalBookingDetails extends StatelessWidget {
               label: const Text('Confirm pickup & inspect'),
             ),
             TextButton.icon(
-              onPressed: () => _confirm(
-                context,
-                'Cancel this booking?',
-                'This will release the vehicle dates and mark the reservation cancelled.',
-                () => repository.cancel(b.id),
-              ),
+              onPressed: () => _confirm(context, 'Cancel this booking?', 'This will release the vehicle dates and mark the reservation cancelled.', () async {
+                repository.cancel(b.id);
+                if (!await repository.flushPersistence() && context.mounted) {
+                  _snack(
+                    context,
+                    'Booking update could not be saved. Check your connection and try again.',
+                  );
+                }
+              }),
               icon: const Icon(Icons.event_busy_outlined),
               label: const Text('Cancel booking'),
             ),
@@ -2664,7 +3156,7 @@ class _RentalInspectionWizardState extends State<RentalInspectionWizard> {
       ),
     ),
   );
-  void _complete() {
+  Future<void> _complete() async {
     final b = widget.repository.booking(widget.bookingId)!;
     final inspection = VehicleInspection(
       bookingId: b.id,
@@ -2682,7 +3174,18 @@ class _RentalInspectionWizardState extends State<RentalInspectionWizard> {
     final ok = widget.isReturn
         ? widget.repository.completeReturn(b.id, inspection)
         : widget.repository.confirmHandover(b.id, inspection);
-    if (ok) Navigator.pop(context);
+    if (ok) {
+      final saved = await widget.repository.flushPersistence();
+      if (!mounted) return;
+      if (saved) {
+        Navigator.pop(context);
+      } else {
+        _snack(
+          context,
+          'Inspection could not be saved. Check your connection and try again.',
+        );
+      }
+    }
   }
 }
 
@@ -3300,7 +3803,15 @@ class _MaintenanceTile extends StatelessWidget {
               const Icon(Icons.check_circle, color: Color(0xFF1E7A52))
             else
               IconButton.filledTonal(
-                onPressed: () => repository.completeMaintenance(record.id),
+                onPressed: () async {
+                  repository.completeMaintenance(record.id);
+                  if (!await repository.flushPersistence() && context.mounted) {
+                    _snack(
+                      context,
+                      'Maintenance update could not be saved. Check your connection and try again.',
+                    );
+                  }
+                },
                 icon: const Icon(Icons.check_rounded),
                 tooltip: 'Mark service complete',
               ),
@@ -3415,7 +3926,7 @@ class _RentalMaintenanceFormState extends State<RentalMaintenanceForm> {
       ),
     ),
   );
-  void _save(BuildContext context) {
+  Future<void> _save(BuildContext context) async {
     if (!_form.currentState!.validate()) return;
     final added = widget.repository.addMaintenance(
       MaintenanceRecord(
@@ -3434,6 +3945,13 @@ class _RentalMaintenanceFormState extends State<RentalMaintenanceForm> {
       _snack(
         context,
         'This vehicle has a confirmed rental during that service date.',
+      );
+      return;
+    }
+    if (!await widget.repository.flushPersistence() && mounted) {
+      _snack(
+        context,
+        'Maintenance record could not be saved. Check your connection and try again.',
       );
       return;
     }
@@ -3656,16 +4174,32 @@ class RentalCampaignsScreen extends StatelessWidget {
                     right: 0,
                     child: PopupMenuButton<String>(
                       iconColor: Colors.white,
-                      onSelected: (value) {
+                      onSelected: (value) async {
                         if (value == 'delete') {
                           _confirm(
                             context,
                             'Delete campaign?',
                             'This campaign will be removed.',
-                            () => repository.removeCampaign(campaign.id),
+                            () async {
+                              repository.removeCampaign(campaign.id);
+                              if (!await repository.flushPersistence() &&
+                                  context.mounted) {
+                                _snack(
+                                  context,
+                                  'Campaign could not be deleted. Check your connection and try again.',
+                                );
+                              }
+                            },
                           );
                         } else {
                           repository.toggleCampaign(campaign.id);
+                          if (!await repository.flushPersistence() &&
+                              context.mounted) {
+                            _snack(
+                              context,
+                              'Campaign update could not be saved. Check your connection and try again.',
+                            );
+                          }
                         }
                       },
                       itemBuilder: (_) => [
@@ -3711,24 +4245,197 @@ class RentalCampaignsScreen extends StatelessWidget {
       ),
     );
   }
+}
 
-  Widget _campaignInfoRow(BuildContext context, IconData icon, String label) =>
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 17, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              label,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-              ),
+Widget _campaignInfoRow(BuildContext context, IconData icon, String label) =>
+    Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 17, color: Theme.of(context).colorScheme.primary),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w600,
             ),
           ),
-        ],
+        ),
+      ],
+    );
+
+class RentalCampaignDetails extends StatelessWidget {
+  const RentalCampaignDetails({
+    super.key,
+    required this.repository,
+    required this.campaignId,
+  });
+
+  final RentalCompanyRepository repository;
+  final String campaignId;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: repository,
+    builder: (context, _) {
+      final matches = repository.campaigns.where(
+        (item) => item.id == campaignId,
       );
+      if (matches.isEmpty) {
+        return Scaffold(
+          appBar: AppBar(title: const Text('Campaign details')),
+          body: const Center(
+            child: Text('This campaign is no longer available.'),
+          ),
+        );
+      }
+      final campaign = matches.first;
+      final now = DateTime.now();
+      final status = !campaign.active
+          ? 'Inactive'
+          : now.isBefore(campaign.start)
+          ? 'Scheduled'
+          : now.isAfter(campaign.end)
+          ? 'Ended'
+          : 'Live';
+      final colors = Theme.of(context).colorScheme;
+      final eligible = campaign.vehicleTypes.isEmpty
+          ? 'All vehicle types'
+          : campaign.vehicleTypes.join(' · ');
+      return Scaffold(
+        appBar: AppBar(title: const Text('Campaign details')),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(SafarCorners.feature),
+              child: SizedBox(
+                height: 220,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    SafarPhoto(campaign.image),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.transparent, Color(0xCC092D2E)],
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 16,
+                      child: Text(
+                        campaign.title,
+                        style: Theme.of(context).textTheme.headlineSmall
+                            ?.copyWith(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                            ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Card.outlined(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Campaign overview',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                        ),
+                        _pill(
+                          context,
+                          status,
+                          campaign.active
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(campaign.description),
+                    const Divider(height: 24),
+                    _campaignInfoRow(
+                      context,
+                      Icons.local_offer_outlined,
+                      '${campaign.discount}% discount',
+                    ),
+                    const SizedBox(height: 9),
+                    _campaignInfoRow(
+                      context,
+                      Icons.calendar_month_outlined,
+                      '${_shortDate(campaign.start)} – ${_shortDate(campaign.end)}',
+                    ),
+                    const SizedBox(height: 9),
+                    _campaignInfoRow(
+                      context,
+                      Icons.directions_car_outlined,
+                      'Applies to: $eligible',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        bottomNavigationBar: SafeArea(
+          minimum: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _push(
+                    context,
+                    RentalCampaignEditor(
+                      repository: repository,
+                      campaign: campaign,
+                    ),
+                  ),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Edit campaign'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () async {
+                    repository.toggleCampaign(campaign.id);
+                    if (!await repository.flushPersistence() &&
+                        context.mounted) {
+                      _snack(
+                        context,
+                        'Campaign update could not be saved. Check your connection and try again.',
+                      );
+                    }
+                  },
+                  icon: Icon(
+                    campaign.active
+                        ? Icons.pause_rounded
+                        : Icons.play_arrow_rounded,
+                  ),
+                  label: Text(campaign.active ? 'Deactivate' : 'Activate'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class RentalCampaignEditor extends StatefulWidget {
@@ -3745,7 +4452,7 @@ class RentalCampaignEditor extends StatefulWidget {
 }
 
 class _RentalCampaignEditorState extends State<RentalCampaignEditor> {
-  static const _photoPicker = MethodChannel('safar/room_photos');
+  static const _photoPicker = SafarMethodChannel('safar/room_photos');
   final _form = GlobalKey<FormState>();
   late final _title = TextEditingController(text: widget.campaign?.title);
   late final _description = TextEditingController(
@@ -3769,6 +4476,9 @@ class _RentalCampaignEditorState extends State<RentalCampaignEditor> {
       (widget.repository.vehicles.isEmpty
           ? 'rental_cross'
           : widget.repository.vehicles.first.image);
+  bool _savingCampaign = false;
+  late final String _campaignId =
+      widget.campaign?.id ?? widget.repository.newCampaignId();
   bool _pickingArtwork = false;
 
   List<String> get _categories =>
@@ -3784,7 +4494,7 @@ class _RentalCampaignEditorState extends State<RentalCampaignEditor> {
       .toList();
 
   Future<void> _uploadArtwork() async {
-    if (_pickingArtwork) return;
+    if (_pickingArtwork || _savingCampaign) return;
     setState(() => _pickingArtwork = true);
     try {
       final path = await _photoPicker.invokeMethod<String>('pickRoomPhoto');
@@ -4305,22 +5015,27 @@ class _RentalCampaignEditorState extends State<RentalCampaignEditor> {
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(16, 8, 16, 14),
         child: FilledButton.icon(
-          onPressed: _save,
+          onPressed: _savingCampaign || _pickingArtwork ? null : _save,
           icon: Icon(
             widget.campaign == null
                 ? Icons.campaign_outlined
                 : Icons.save_outlined,
           ),
           label: Text(
-            widget.campaign == null ? 'Publish campaign' : 'Save changes',
+            _savingCampaign
+                ? 'Saving campaign…'
+                : widget.campaign == null
+                ? 'Publish campaign'
+                : 'Save changes',
           ),
         ),
       ),
     );
   }
 
-  void _save() {
-    if (!_form.currentState!.validate()) return;
+  Future<void> _save() async {
+    if (_savingCampaign || _pickingArtwork || !_form.currentState!.validate())
+      return;
     if (!_end.isAfter(_start)) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -4338,35 +5053,35 @@ class _RentalCampaignEditorState extends State<RentalCampaignEditor> {
       return;
     }
 
-    final campaign = widget.campaign;
-    final types = _allTypes ? <String>[] : (_types.toList()..sort());
-    if (campaign == null) {
-      widget.repository.addCampaign(
+    setState(() => _savingCampaign = true);
+    try {
+      await widget.repository.saveCampaign(
         RentalCampaign(
-          id: widget.repository.nextId('c'),
+          id: _campaignId,
           title: _title.text.trim(),
           description: _description.text.trim(),
           discount: int.parse(_discount.text),
           image: _image,
+          vehicleTypes: _allTypes ? <String>[] : (_types.toList()..sort()),
           start: _start,
           end: _end,
           active: _active,
-          vehicleTypes: types,
         ),
       );
-    } else {
-      widget.repository.updateCampaign(
-        campaign,
-        title: _title.text.trim(),
-        description: _description.text.trim(),
-        discount: int.parse(_discount.text),
-        image: _image,
-        vehicleTypes: types,
-        start: _start,
-        end: _end,
-        active: _active,
-      );
+    } catch (error) {
+      if (mounted) {
+        final message = error is RegistrationCoverException
+            ? error.message
+            : error is FirebaseException
+            ? 'Campaign could not be saved (${error.code}). Please retry.'
+            : 'Campaign could not be saved. Please retry.';
+        _snack(context, message);
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _savingCampaign = false);
     }
+    if (!mounted) return;
     Navigator.pop(context);
   }
 }
@@ -4938,7 +5653,15 @@ class RentalNotificationsScreen extends StatelessWidget {
         title: const Text('Notifications'),
         actions: [
           TextButton(
-            onPressed: repository.markAllRead,
+            onPressed: () async {
+              repository.markAllRead();
+              if (!await repository.flushPersistence()) {
+                _snack(
+                  context,
+                  'Notification updates could not be saved. Check your connection and try again.',
+                );
+              }
+            },
             child: const Text('Mark all read'),
           ),
         ],
@@ -4966,7 +5689,45 @@ class RentalNotificationsScreen extends StatelessWidget {
                         size: 10,
                         color: Color(0xFF0E7C86),
                       ),
-                onTap: () => repository.markRead(notification.id),
+                onTap: () async {
+                  repository.markRead(notification.id);
+                  if (!await repository.flushPersistence()) {
+                    _snack(
+                      context,
+                      'Notification update could not be saved. Check your connection and try again.',
+                    );
+                  }
+                  if (notification.bookingId != null &&
+                      repository.booking(notification.bookingId!) != null) {
+                    _push(
+                      context,
+                      RentalBookingDetails(
+                        repository: repository,
+                        bookingId: notification.bookingId!,
+                      ),
+                    );
+                  } else if (notification.vehicleId != null &&
+                      repository.maybeVehicle(notification.vehicleId!) !=
+                          null) {
+                    _push(
+                      context,
+                      RentalVehicleDetails(
+                        repository: repository,
+                        vehicleId: notification.vehicleId!,
+                      ),
+                    );
+                  } else if (notification.campaignId != null) {
+                    _push(
+                      context,
+                      RentalCampaignsScreen(repository: repository),
+                    );
+                  } else {
+                    _push(
+                      context,
+                      RentalOperationsScreen(repository: repository),
+                    );
+                  }
+                },
               ),
             ),
         ],
@@ -4993,6 +5754,7 @@ class RentalCompanyProfileScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          const ProviderContactPublicationCard(),
           Card.outlined(
             child: ListTile(
               leading: const CircleAvatar(
@@ -5000,7 +5762,7 @@ class RentalCompanyProfileScreen extends StatelessWidget {
               ),
               title: Text(repository.companyName),
               subtitle: Text(
-                '${repository.company.location}\n${repository.company.verified ? 'Verified Safar partner' : 'Verification pending'} Â· â˜… ${repository.rating} (${repository.reviews} reviews)',
+                '${repository.company.location}\n${repository.company.verified ? 'Verified Safar partner' : 'Verification pending'}',
               ),
               isThreeLine: true,
               trailing: IconButton(
@@ -5009,6 +5771,10 @@ class RentalCompanyProfileScreen extends StatelessWidget {
                 icon: const Icon(Icons.edit_outlined),
               ),
             ),
+          ),
+          ProviderRating(
+            ownerUid: repository.ownerUid,
+            kind: ReservationKind.car,
           ),
           _sectionTitle(context, 'Contact & operations'),
           Card.outlined(
@@ -5170,7 +5936,7 @@ class _RentalCompanyEditorState extends State<RentalCompanyEditor> {
   );
   String? _required(String? value) =>
       value == null || value.trim().isEmpty ? 'Required' : null;
-  void _save() {
+  Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
     widget.repository.updateCompany(
       name: _name.text.trim(),
@@ -5180,6 +5946,13 @@ class _RentalCompanyEditorState extends State<RentalCompanyEditor> {
       description: _description.text.trim(),
       hours: _hours.text.trim(),
     );
+    if (!await widget.repository.flushPersistence()) {
+      _snack(
+        context,
+        'Company profile could not be saved. Check your connection and try again.',
+      );
+      return;
+    }
     Navigator.pop(context);
   }
 }
@@ -5301,7 +6074,7 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
   int _days(DateTime start, DateTime end) =>
       end.difference(start).inDays.clamp(1, 365);
 
-  void _register() {
+  Future<void> _register() async {
     if (!_form.currentState!.validate()) return;
     if (!_advanceReceived) {
       _snack(context, 'Confirm that the advance payment has been received.');
@@ -5349,6 +6122,13 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
       _snack(context, 'This vehicle is no longer available for those dates.');
       return;
     }
+    if (!await widget.repository.flushPersistence()) {
+      _snack(
+        context,
+        'Booking could not be saved. Check your connection and try again.',
+      );
+      return;
+    }
     Navigator.of(context).pushReplacement<void, void>(
       MaterialPageRoute(
         builder: (_) =>
@@ -5380,6 +6160,7 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
           if (_advanceReceived) setState(() => _advanceReceived = false);
         },
         child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
             Card(
@@ -5422,12 +6203,16 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
             ),
             _RentalDetailSection(
               title: 'Customer details',
+              subtitle: 'Enter the customer’s contact information.',
               icon: Icons.person_outline,
               children: [
                 TextFormField(
                   controller: _customer,
                   textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(labelText: 'Customer name'),
+                  decoration: const InputDecoration(
+                    labelText: 'Customer name',
+                    prefixIcon: Icon(Icons.person_outline),
+                  ),
                   validator: _required,
                 ),
                 const SizedBox(height: 10),
@@ -5436,6 +6221,7 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
                   keyboardType: TextInputType.phone,
                   decoration: const InputDecoration(
                     labelText: 'Contact number',
+                    prefixIcon: Icon(Icons.phone_outlined),
                   ),
                   validator: _required,
                 ),
@@ -5445,6 +6231,7 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(
                     labelText: 'Email (optional)',
+                    prefixIcon: Icon(Icons.mail_outline),
                   ),
                   validator: (value) {
                     final email = (value ?? '').trim();
@@ -5459,6 +6246,8 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
             ),
             _RentalDetailSection(
               title: 'Vehicle & rental period',
+              subtitle:
+                  'Choose an available vehicle and confirm the rental dates.',
               icon: Icons.directions_car_outlined,
               children: [
                 if (vehicles.isEmpty)
@@ -5473,6 +6262,7 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
                   isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Select available vehicle',
+                    prefixIcon: Icon(Icons.directions_car_outlined),
                   ),
                   items: [
                     for (final vehicle in vehicles)
@@ -5510,6 +6300,7 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
                   decoration: InputDecoration(
                     labelText: 'Pickup location',
                     hintText: widget.repository.company.address,
+                    prefixIcon: const Icon(Icons.location_on_outlined),
                   ),
                 ),
                 const SizedBox(height: 10),
@@ -5518,6 +6309,7 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
                   decoration: InputDecoration(
                     labelText: 'Return location',
                     hintText: widget.repository.company.address,
+                    prefixIcon: const Icon(Icons.flag_outlined),
                   ),
                 ),
                 SwitchListTile.adaptive(
@@ -5533,6 +6325,8 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
             ),
             _RentalDetailSection(
               title: 'Payment',
+              subtitle:
+                  'Record and verify the advance received for this rental.',
               icon: Icons.payments_outlined,
               children: [
                 DropdownButtonFormField<String>(
@@ -5540,6 +6334,7 @@ class _RentalWalkInRegistrationState extends State<RentalWalkInRegistration> {
                   isExpanded: true,
                   decoration: const InputDecoration(
                     labelText: 'Payment method',
+                    prefixIcon: Icon(Icons.account_balance_wallet_outlined),
                   ),
                   items: const [
                     DropdownMenuItem(value: 'Cash', child: Text('Cash')),
@@ -5676,7 +6471,7 @@ class RentalWalkInSlip extends StatefulWidget {
 }
 
 class _RentalWalkInSlipState extends State<RentalWalkInSlip> {
-  static const _downloadChannel = MethodChannel('safar/rental_slip');
+  static const _downloadChannel = SafarMethodChannel('safar/rental_slip');
   bool _downloading = false;
 
   String _dateTime(DateTime value) =>
@@ -5686,6 +6481,13 @@ class _RentalWalkInSlipState extends State<RentalWalkInSlip> {
     if (_downloading) return;
     setState(() => _downloading = true);
     try {
+      final qrData = await QrPainter(
+        data: 'SAFAR-RENTAL:${widget.booking.id}',
+        version: QrVersions.auto,
+        gapless: true,
+        eyeStyle: const QrEyeStyle(color: Colors.black),
+        dataModuleStyle: const QrDataModuleStyle(color: Colors.black),
+      ).toImageData(240, format: ui.ImageByteFormat.png);
       final path = await _downloadChannel.invokeMethod<String>('downloadPdf', {
         'company': widget.repository.company.name,
         'companyPhone': widget.repository.company.phone,
@@ -5710,6 +6512,11 @@ class _RentalWalkInSlipState extends State<RentalWalkInSlip> {
             widget.booking.extraCharges,
         'paymentMethod': widget.booking.paymentMethod,
         'withDriver': widget.booking.withDriver,
+        if (qrData != null)
+          'qrPng': qrData.buffer.asUint8List(
+            qrData.offsetInBytes,
+            qrData.lengthInBytes,
+          ),
       });
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -5898,6 +6705,40 @@ class _RentalWalkInSlipState extends State<RentalWalkInSlip> {
               ),
             ],
           ),
+          Card.outlined(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.qr_code_2_rounded, color: colors.primary),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Booking QR code',
+                        style: type.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  QrImageView(
+                    data: 'SAFAR-RENTAL:${booking.id}',
+                    size: 184,
+                    backgroundColor: Colors.white,
+                    semanticsLabel: 'Rental booking QR code ${booking.id}',
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Scan this code to look up and verify the rental booking.',
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 4),
           Text(
             'Thank you for choosing ${widget.repository.company.name}. Please keep this slip for your records.',
@@ -6069,7 +6910,7 @@ class _RentalSettingsScreenState extends State<RentalSettingsScreen> {
   Future<void> _pickBankQr() async {
     setState(() => _pickingQr = true);
     try {
-      final path = await const MethodChannel('safar/room_photos')
+      final path = await const SafarMethodChannel('safar/room_photos')
           .invokeMethod<String>('pickRoomPhoto');
       if (mounted && path != null) setState(() => _bankQr = path);
     } on PlatformException {
@@ -6135,13 +6976,20 @@ class _RentalSettingsScreenState extends State<RentalSettingsScreen> {
                   ),
                   const SizedBox(height: 12),
                   FilledButton(
-                    onPressed: () {
+                    onPressed: () async {
                       if (!_ownerForm.currentState!.validate()) return;
                       widget.repository.updateOwnerAccount(
                         name: _ownerName.text,
                         email: _ownerEmail.text,
                         phone: _ownerPhone.text,
                       );
+                      if (!await widget.repository.flushPersistence()) {
+                        _snack(
+                          context,
+                          'Account settings could not be saved. Check your connection and try again.',
+                        );
+                        return;
+                      }
                       FocusScope.of(context).unfocus();
                       _snack(context, 'Account settings saved');
                     },
@@ -6157,6 +7005,7 @@ class _RentalSettingsScreenState extends State<RentalSettingsScreen> {
             padding: const EdgeInsets.all(16),
             child: DropdownButtonFormField<ThemeMode>(
               initialValue: _appearance,
+              isExpanded: true,
               decoration: const InputDecoration(
                 labelText: 'Appearance',
                 prefixIcon: Icon(Icons.palette_outlined),
@@ -6223,11 +7072,24 @@ class _RentalSettingsScreenState extends State<RentalSettingsScreen> {
                 FilledButton(
                   onPressed: _pickingQr
                       ? null
-                      : () {
+                      : () async {
                           widget.repository.saveWalkInPaymentDetails(
                             _paymentAccount.text,
                             _bankQr,
                           );
+                          if (!await widget.repository.flushPersistence()) {
+                            _snack(
+                              context,
+                              'Payment details could not be saved. Check your connection and try again.',
+                            );
+                            return;
+                          }
+                          if (mounted) {
+                            setState(
+                              () => _bankQr =
+                                  widget.repository.company.walkInBankQr,
+                            );
+                          }
                           FocusScope.of(context).unfocus();
                           _snack(context, 'Walk-in payment details saved');
                         },
@@ -6350,7 +7212,7 @@ Future<void> _confirm(
   BuildContext context,
   String title,
   String message,
-  VoidCallback action,
+  Future<void> Function() action,
 ) async {
   final ok = await showDialog<bool>(
     context: context,
@@ -6369,5 +7231,5 @@ Future<void> _confirm(
       ],
     ),
   );
-  if (ok == true) action();
+  if (ok == true && context.mounted) await action();
 }

@@ -1,0 +1,1171 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedInAs(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function validRole(role) {
+      return role in ['traveler', 'guestHouse', 'carRental', 'travelAgency'];
+    }
+
+    function validUserProfile(data, uid) {
+      return data.uid == uid
+        && validRole(data.role)
+        && data.email is string
+        && data.email == request.auth.token.email
+        && data.displayName is string
+        && data.authProviders is list
+        && data.profileStatus in ['pending', 'complete']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('phone' in data) || data.phone is string)
+        && (!('profileImageUrl' in data) || data.profileImageUrl is string)
+        && data.keys().hasOnly([
+          'uid', 'role', 'email', 'displayName', 'phone', 'authProviders',
+          'profileImageUrl', 'profileStatus', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function validBusinessProfile(data, uid) {
+      return data.ownerUid == uid
+        && data.businessType in ['guestHouse', 'carRental', 'travelAgency']
+        && data.ownerName is string
+        && data.ownerEmail is string
+        && data.ownerPhone is string
+        && data.businessName is string
+        && data.email is string
+        && data.phone is string
+        && data.address is string
+        && data.description is string
+        && data.operatingAreas is list
+        && data.profileStatus == 'complete'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('fleetSize' in data) || (data.fleetSize is int && data.fleetSize >= 1))
+        && (!('totalRooms' in data) || (data.totalRooms is int && data.totalRooms >= 1))
+        && (!('coverImageRef' in data) || data.coverImageRef is string)
+        && (!('amenities' in data) || data.amenities is string)
+        && (!('policies' in data) || data.policies is string)
+        && (!('walkInAccount' in data) || data.walkInAccount is string)
+        && (!('walkInQr' in data) || data.walkInQr is string)
+        && (!('mutedAlerts' in data) || data.mutedAlerts is list)
+        && (!('readAlertIds' in data) || data.readAlertIds is list)
+        && (data.businessType != 'carRental' || 'fleetSize' in data)
+        && data.keys().hasOnly([
+          'ownerUid', 'businessType', 'ownerName', 'ownerEmail', 'ownerPhone',
+          'businessName', 'email', 'phone', 'address', 'description', 'operatingAreas',
+          'fleetSize', 'totalRooms', 'coverImageRef', 'amenities', 'policies',
+          'walkInAccount', 'walkInQr', 'mutedAlerts', 'readAlertIds',
+          'profileStatus', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    match /users/{uid} {
+      allow read: if signedInAs(uid);
+
+      // New account documents must begin pending. Completion is a separate update.
+      allow create: if signedInAs(uid)
+        && validUserProfile(request.resource.data, uid)
+        && request.resource.data.profileStatus == 'pending';
+
+      allow update: if signedInAs(uid)
+        && validUserProfile(request.resource.data, uid)
+        && resource.data.uid == uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'email', 'displayName', 'phone', 'profileImageUrl', 'authProviders', 'profileStatus', 'updatedAt'
+        ])
+        && (resource.data.profileStatus != 'complete'
+          || request.resource.data.profileStatus == 'complete')
+        && (request.resource.data.profileStatus != 'complete'
+          || request.resource.data.role == 'traveler'
+          || (existsAfter(/databases/$(database)/documents/businessProfiles/$(uid))
+            && getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.ownerUid == uid
+            && getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.businessType == request.resource.data.role
+            && getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete'));
+
+      allow delete: if false;
+    }
+
+    match /businessProfiles/{uid} {
+      allow read: if signedInAs(uid);
+
+      allow create: if signedInAs(uid)
+        && validBusinessProfile(request.resource.data, uid)
+        && request.resource.data.profileStatus == 'complete'
+        && get(/databases/$(database)/documents/users/$(uid)).data.role == request.resource.data.businessType;
+
+      allow update: if signedInAs(uid)
+        && validBusinessProfile(request.resource.data, uid)
+        && resource.data.ownerUid == uid
+        && request.resource.data.businessType == resource.data.businessType
+        && request.resource.data.createdAt == resource.data.createdAt
+        && get(/databases/$(database)/documents/users/$(uid)).data.role == resource.data.businessType
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'ownerName', 'ownerEmail', 'ownerPhone', 'businessName', 'email', 'phone',
+          'address', 'description', 'operatingAreas', 'fleetSize', 'totalRooms', 'coverImageRef',
+          'amenities', 'policies', 'walkInAccount', 'walkInQr', 'mutedAlerts', 'readAlertIds',
+          'profileStatus', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /rooms/{roomId} {
+        function ownerCanManage() {
+          return signedInAs(uid)
+            && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse'
+            && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete';
+        }
+
+        function validRoom(data) {
+          return data.ownerUid == uid
+            && data.name is string
+            && data.units is int && data.units >= 1
+            && data.rate is int && data.rate >= 0
+            && data.adults is int && data.adults >= 1
+            && data.children is int && data.children >= 0
+            && data.beds is string
+            && data.description is string
+            && data.amenities is string
+            && data.policies is string
+            && data.active is bool
+            && data.isPooled is bool
+            && data.photos is list
+            && data.createdAt is timestamp
+            && data.updatedAt is timestamp
+            && (!('roomNumber' in data) || data.roomNumber == null || data.roomNumber is string)
+            && (!('category' in data) || data.category is string)
+            && (!('advertisementPhoto' in data) || data.advertisementPhoto is string)
+            && data.keys().hasOnly([
+              'ownerUid', 'name', 'units', 'rate', 'adults', 'children', 'beds',
+              'description', 'amenities', 'policies', 'active', 'roomNumber',
+              'isPooled', 'category', 'photos', 'advertisementPhoto',
+              'createdAt', 'updatedAt'
+            ]);
+        }
+
+        allow get, list: if ownerCanManage()
+          || (request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+            && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete'
+            && resource.data.active == true);
+        allow create: if ownerCanManage() && validRoom(request.resource.data);
+        allow update: if ownerCanManage()
+          && validRoom(request.resource.data)
+          && resource.data.ownerUid == uid
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if ownerCanManage() && resource.data.ownerUid == uid;
+
+        match /inventory/{dateKey} {
+          function validInventory(data) {
+            return data.ownerUid == uid
+              && data.roomId == roomId
+              && data.date is string
+              && data.capacity == get(/databases/$(database)/documents/businessProfiles/$(uid)/rooms/$(roomId)).data.units
+              && data.reserved is int
+              && data.reserved >= 0
+              && data.reserved <= data.capacity
+              && data.reservations is map
+              && data.createdAt is timestamp
+              && data.updatedAt is timestamp
+              && data.keys().hasOnly([
+                'ownerUid', 'roomId', 'date', 'capacity', 'reserved',
+                'reservations', 'lastBookingId', 'createdAt', 'updatedAt'
+              ]);
+          }
+
+          function travelerReleasesHold() {
+            let bookingId = request.resource.data.lastBookingId;
+            let bookingPath = /databases/$(database)/documents/stayBookings/$(bookingId);
+            return request.auth != null
+              && bookingId is string
+              && bookingId in resource.data.reservations
+              && !(bookingId in request.resource.data.reservations)
+              && request.resource.data.reservations.diff(resource.data.reservations).affectedKeys().hasOnly([bookingId])
+              && request.resource.data.reserved == resource.data.reserved - resource.data.reservations[bookingId]
+              && existsAfter(bookingPath)
+              && getAfter(bookingPath).data.travelerUid == request.auth.uid
+              && getAfter(bookingPath).data.ownerUid == uid
+              && getAfter(bookingPath).data.roomId == roomId
+              && getAfter(bookingPath).data.status in ['cancelled', 'expired'];
+          }
+
+          allow get: if ownerCanManage()
+            || (request.auth != null
+              && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+              && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete');
+          allow list: if ownerCanManage();
+          allow create: if ownerCanManage()
+            && validInventory(request.resource.data)
+            && request.resource.data.reservations.keys().hasOnly([
+              request.resource.data.lastBookingId
+            ]);
+          allow update: if (ownerCanManage()
+              && validInventory(request.resource.data)
+              && resource.data.ownerUid == uid
+              && request.resource.data.capacity == resource.data.capacity)
+            || (validInventory(request.resource.data)
+              && resource.data.ownerUid == uid
+              && request.resource.data.capacity == resource.data.capacity
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                'reserved', 'reservations', 'lastBookingId', 'updatedAt'
+              ])
+              && travelerReleasesHold());
+          allow delete: if false;
+        }
+      }
+
+      match /maintenance/{recordId} {
+        function ownerCanManage() {
+          return signedInAs(uid)
+            && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse'
+            && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete';
+        }
+        function validRecord(data) {
+          return data.ownerUid == uid && data.roomId is string
+            && data.units is int && data.units > 0
+            && data.reason is string && data.notes is string
+            && data.cost is int && data.cost >= 0
+            && data.startAt is timestamp && data.expectedEndAt is timestamp
+            && data.expectedEndAt > data.startAt
+            && (data.completedAt == null || data.completedAt is timestamp)
+            && data.createdAt is timestamp && data.updatedAt is timestamp
+            && data.keys().hasOnly(['ownerUid','roomId','units','reason','notes','cost','startAt','expectedEndAt','completedAt','createdAt','updatedAt']);
+        }
+        allow get, list: if ownerCanManage();
+        allow create: if ownerCanManage() && validRecord(request.resource.data)
+          && exists(/databases/$(database)/documents/businessProfiles/$(uid)/rooms/$(request.resource.data.roomId));
+        allow update: if ownerCanManage() && validRecord(request.resource.data)
+          && resource.data.ownerUid == uid && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      match /deals/{dealId} {
+        function ownerCanManage() {
+          return signedInAs(uid)
+            && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse'
+            && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete';
+        }
+        function validDeal(data) {
+          return data.ownerUid == uid && data.propertyId == uid
+            && data.title is string && data.description is string && data.image is string
+            && data.roomIds is list && data.kind in ['percent','fixed']
+            && data.value is int && data.value >= 0
+            && data.startAt is timestamp && data.endAt is timestamp && data.endAt > data.startAt
+            && data.minNights is int && data.minNights > 0
+            && data.minRooms is int && data.minRooms > 0
+            && (data.limit == null || (data.limit is int && data.limit > 0))
+            && (data.stayStart == null || data.stayStart is timestamp)
+            && (data.stayEnd == null || data.stayEnd is timestamp)
+            && data.terms is string && data.published is bool
+            && data.status in ['active','draft','ended']
+            && data.createdAt is timestamp && data.updatedAt is timestamp
+            && data.keys().hasOnly(['ownerUid','propertyId','title','description','image','roomIds','kind','value','startAt','endAt','minNights','minRooms','limit','stayStart','stayEnd','terms','published','status','endedAt','createdAt','updatedAt']);
+        }
+        allow get, list: if ownerCanManage()
+          || (request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+            && resource.data.published == true && resource.data.status == 'active'
+            && resource.data.startAt <= request.time && resource.data.endAt > request.time);
+        allow create: if ownerCanManage() && validDeal(request.resource.data);
+        allow update: if ownerCanManage() && validDeal(request.resource.data)
+          && resource.data.ownerUid == uid && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if false;
+      }
+
+      // These are pending invitations only. Auth account provisioning and staff
+      // claims must be performed by a trusted server-side administrator.
+      match /staff/{staffId} {
+        function ownerCanManage() {
+          return signedInAs(uid)
+            && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse';
+        }
+        function validStaff(data) {
+          return data.ownerUid == uid && data.name is string && data.email is string
+            && data.phone is string && data.enabled is bool
+            && data.enabled == false
+            && data.status in ['invited','disabled','revoked'] && data.permissions is list
+            && data.permissions.hasOnly(['availability','bookings','checkIn','checkOut'])
+            && data.createdAt is timestamp && data.updatedAt is timestamp
+            && data.keys().hasOnly(['ownerUid','name','email','phone','enabled','status','permissions','createdAt','updatedAt']);
+        }
+        allow get, list: if ownerCanManage();
+        allow create: if ownerCanManage() && validStaff(request.resource.data)
+          && request.resource.data.enabled == false && request.resource.data.status == 'invited';
+        allow update: if ownerCanManage() && validStaff(request.resource.data)
+          && resource.data.ownerUid == uid && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enabled','status','updatedAt']);
+        allow delete: if false;
+      }
+
+      match /activity/{eventId} {
+        allow get, list: if signedInAs(uid)
+          && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse';
+        allow create: if signedInAs(uid)
+          && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse'
+          && request.resource.data.ownerUid == uid && request.resource.data.label is string
+          && request.resource.data.actor is string && request.resource.data.at == request.time
+          && request.resource.data.keys().hasOnly(['ownerUid','label','actor','staffId','at']);
+        allow update, delete: if false;
+      }
+
+      match /reviews/{bookingId} {
+        function validReview(data) {
+          return data.ownerUid == uid && data.bookingId == bookingId
+            && data.travelerUid is string && data.stars is int && data.stars >= 1 && data.stars <= 5
+            && data.comment is string && data.createdAt is timestamp
+            && data.response is string && data.reported is bool
+            && data.status in ['published','reported','hidden']
+            && data.reported == (data.status == 'reported')
+            && (!('respondedAt' in data) || data.respondedAt is timestamp)
+            && (!('reportedAt' in data) || data.reportedAt is timestamp)
+            && data.keys().hasOnly(['ownerUid','bookingId','travelerUid','stars','comment','createdAt','response','respondedAt','reported','reportedAt','status']);
+        }
+        allow get: if request.auth != null
+          && !exists(/databases/$(database)/documents/businessProfiles/$(uid)/reviews/$(bookingId))
+          && get(/databases/$(database)/documents/stayBookings/$(bookingId)).data.travelerUid == request.auth.uid
+          && get(/databases/$(database)/documents/stayBookings/$(bookingId)).data.ownerUid == uid;
+        allow get, list: if signedInAs(uid)
+          || (request.auth != null
+            && (resource.data.travelerUid == request.auth.uid
+              || resource.data.status in ['published', 'reported']));
+        allow create: if request.auth != null && validReview(request.resource.data)
+          && request.auth.uid == request.resource.data.travelerUid
+          && request.resource.data.response == '' && request.resource.data.reported == false
+          && request.resource.data.status == 'published'
+          && exists(/databases/$(database)/documents/stayBookings/$(bookingId))
+          && get(/databases/$(database)/documents/stayBookings/$(bookingId)).data.ownerUid == uid
+          && get(/databases/$(database)/documents/stayBookings/$(bookingId)).data.travelerUid == request.auth.uid
+          && get(/databases/$(database)/documents/stayBookings/$(bookingId)).data.status == 'completed';
+        allow update: if request.auth != null && request.auth.uid == uid
+          && validReview(request.resource.data) && resource.data.ownerUid == uid
+          && request.resource.data.stars == resource.data.stars
+          && request.resource.data.comment == resource.data.comment
+          && request.resource.data.travelerUid == resource.data.travelerUid
+          && request.resource.data.createdAt == resource.data.createdAt
+          && (request.resource.data.status == resource.data.status
+            || (request.resource.data.reported == true
+              && request.resource.data.status == 'reported'
+              && request.resource.data.reportedAt == request.time))
+          && (!('response' in request.resource.data)
+            || request.resource.data.response == resource.data.response
+            || (request.resource.data.response.size() > 0
+              && request.resource.data.respondedAt == request.time))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['response','respondedAt','reported','reportedAt','status']);
+        allow delete: if false;
+      }
+
+      match /notifications/{notificationId} {
+        allow get, list: if signedInAs(uid)
+          && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse';
+        allow create: if signedInAs(uid)
+          && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse'
+          && request.resource.data.ownerUid == uid
+          && request.resource.data.title is string
+          && request.resource.data.detail is string
+          && request.resource.data.topic in ['bookings','reminders','property','reviews']
+          && request.resource.data.read == false
+          && request.resource.data.createdAt == request.time
+          && (!('bookingId' in request.resource.data) || request.resource.data.bookingId is string)
+          && (!('roomId' in request.resource.data) || request.resource.data.roomId is string)
+          && (!('dealId' in request.resource.data) || request.resource.data.dealId is string)
+          && request.resource.data.keys().hasOnly(['ownerUid','title','detail','topic','bookingId','roomId','dealId','read','createdAt']);
+        allow delete: if false;
+        allow update: if signedInAs(uid)
+          && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse'
+          && resource.data.ownerUid == uid
+          && request.resource.data.read == true
+          && request.resource.data.readAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt']);
+      }
+
+      match /vehicles/{vehicleId} {
+        function rentalOwner() {
+          return signedInAs(uid)
+            && get(/databases/$(database)/documents/users/$(uid)).data.role == 'carRental'
+            && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete';
+        }
+        function validVehicle(data) {
+          return data.ownerUid == uid
+            && data.name is string && data.make is string && data.model is string
+            && data.year is int && data.registration is string && data.category is string
+            && data.image is string && data.dailyRate is int && data.dailyRate >= 0
+            && (!('description' in data) || data.description is string)
+            && (!('companyName' in data) || data.companyName is string)
+            && (!('location' in data) || data.location is string)
+            && (!('currentBookingId' in data) || data.currentBookingId == null || data.currentBookingId is string)
+            && data.seats is int && data.seats > 0 && data.transmission is string
+            && data.fuel is string
+            && data.status in ['available','reserved','rented','maintenance']
+            && data.deposit is int && data.deposit >= 0
+            && data.ac is bool && data.driverAvailable is bool
+            && data.mileage is string && data.features is list && data.photos is list
+            && data.photos.size() <= 4
+            && data.lastServiceOdometer is int && data.odometer is int
+            && data.createdAt is timestamp && data.updatedAt is timestamp
+            && data.keys().hasOnly([
+              'ownerUid','name','description','companyName','location','make','model','year','registration','category','image',
+              'dailyRate','seats','transmission','fuel','status','deposit','ac',
+              'driverAvailable','mileage','features','photos','lastServiceOdometer',
+              'odometer','currentBookingId','createdAt','updatedAt'
+            ]);
+        }
+        allow get, list: if rentalOwner()
+          || (request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+            && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete'
+            && resource.data.status == 'available');
+        allow create: if rentalOwner() && validVehicle(request.resource.data);
+        allow get: if request.auth != null
+          && resource.data.get('currentBookingId', null) is string
+          && get(/databases/$(database)/documents/rentalBookings/$(resource.data.currentBookingId)).data.travelerUid == request.auth.uid;
+        allow update: if request.auth != null
+          && validVehicle(request.resource.data)
+          && resource.data.get('currentBookingId', null) is string
+          && request.resource.data.status == 'available'
+          && request.resource.data.currentBookingId == null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','currentBookingId','updatedAt'])
+          && getAfter(/databases/$(database)/documents/rentalBookings/$(resource.data.currentBookingId)).data.status == 'cancelled'
+          && getAfter(/databases/$(database)/documents/rentalBookings/$(resource.data.currentBookingId)).data.travelerUid == request.auth.uid;
+        allow update: if rentalOwner() && validVehicle(request.resource.data)
+          && resource.data.ownerUid == uid
+          && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if rentalOwner() && resource.data.ownerUid == uid;
+      }
+
+      match /maintenance/{recordId} {
+        function rentalOwner() {
+          return signedInAs(uid)
+            && get(/databases/$(database)/documents/users/$(uid)).data.role == 'carRental'
+            && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete';
+        }
+        function validRecord(data) {
+          return data.ownerUid == uid && data.vehicleId is string
+            && data.title is string && data.date is timestamp
+            && data.odometer is int && data.odometer >= 0
+            && data.estimatedCost is int && data.estimatedCost >= 0
+            && data.status in ['Scheduled','In progress','Completed']
+            && data.notes is string && data.createdAt is timestamp
+            && data.updatedAt is timestamp
+            && data.keys().hasOnly(['ownerUid','vehicleId','title','date','odometer','estimatedCost','status','notes','createdAt','updatedAt']);
+        }
+        allow get, list: if rentalOwner();
+        allow create: if rentalOwner() && validRecord(request.resource.data)
+          && exists(/databases/$(database)/documents/businessProfiles/$(uid)/vehicles/$(request.resource.data.vehicleId));
+        allow update: if rentalOwner() && validRecord(request.resource.data)
+          && resource.data.ownerUid == uid && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if rentalOwner() && resource.data.ownerUid == uid;
+      }
+
+      match /campaigns/{campaignId} {
+        function rentalOwner() {
+          return signedInAs(uid)
+            && get(/databases/$(database)/documents/users/$(uid)).data.role == 'carRental'
+            && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete';
+        }
+        function validCampaign(data) {
+          return data.ownerUid == uid && data.title is string
+            && data.description is string && data.discount is int
+            && data.discount >= 0 && data.discount <= 100 && data.image is string
+            && data.startAt is timestamp && data.endAt is timestamp
+            && data.endAt > data.startAt && data.active is bool
+            && data.vehicleTypes is list && data.createdAt is timestamp
+            && data.updatedAt is timestamp
+            && data.keys().hasOnly(['ownerUid','title','description','discount','image','startAt','endAt','active','vehicleTypes','createdAt','updatedAt']);
+        }
+        allow get, list: if rentalOwner()
+          || (request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+            && resource.data.active == true
+            && resource.data.startAt <= request.time && resource.data.endAt > request.time);
+        allow create: if rentalOwner() && validCampaign(request.resource.data);
+        allow update: if rentalOwner() && validCampaign(request.resource.data)
+          && resource.data.ownerUid == uid && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if rentalOwner() && resource.data.ownerUid == uid;
+      }
+
+      match /notifications/{notificationId} {
+        function rentalOwner() {
+          return signedInAs(uid)
+            && get(/databases/$(database)/documents/users/$(uid)).data.role == 'carRental'
+            && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete';
+        }
+        allow get, list: if rentalOwner();
+        allow create: if rentalOwner()
+          && request.resource.data.ownerUid == uid
+          && request.resource.data.title is string && request.resource.data.body is string
+          && request.resource.data.iconCodePoint is int && request.resource.data.read == false
+          && request.resource.data.createdAt is timestamp
+          && (!('bookingId' in request.resource.data) || request.resource.data.bookingId is string)
+          && (!('vehicleId' in request.resource.data) || request.resource.data.vehicleId is string)
+          && (!('campaignId' in request.resource.data) || request.resource.data.campaignId is string)
+          && request.resource.data.keys().hasOnly(['ownerUid','title','body','iconCodePoint','read','bookingId','vehicleId','campaignId','createdAt','updatedAt']);
+        allow update: if rentalOwner() && resource.data.ownerUid == uid
+          && request.resource.data.read == true && request.resource.data.readAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read','readAt']);
+        allow delete: if rentalOwner() && resource.data.ownerUid == uid;
+      }
+
+      match /inspections/{inspectionId} {
+        function rentalOwner() {
+          return signedInAs(uid)
+            && get(/databases/$(database)/documents/users/$(uid)).data.role == 'carRental'
+            && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete';
+        }
+        function validInspection(data) {
+          return data.ownerUid == uid && data.bookingId is string
+            && data.type in ['handover','return'] && data.odometer is int
+            && data.odometer >= 0 && data.fuelPercent is int
+            && data.fuelPercent >= 0 && data.fuelPercent <= 100
+            && data.exterior is string && data.interior is string
+            && data.damage is string && data.accessories is list && data.notes is string
+            && data.createdAt is timestamp && data.updatedAt is timestamp
+            && data.keys().hasOnly(['ownerUid','bookingId','type','odometer','fuelPercent','exterior','interior','damage','accessories','notes','createdAt','updatedAt']);
+        }
+        allow get, list: if rentalOwner();
+        allow create: if rentalOwner() && validInspection(request.resource.data);
+        allow update: if rentalOwner() && validInspection(request.resource.data)
+          && resource.data.ownerUid == uid && resource.data.bookingId == request.resource.data.bookingId
+          && resource.data.type == request.resource.data.type;
+        allow delete: if rentalOwner() && resource.data.ownerUid == uid;
+      }
+
+      match /settings/{settingId} {
+        allow read: if signedInAs(uid)
+          && get(/databases/$(database)/documents/users/$(uid)).data.role == 'carRental';
+        allow create, update: if signedInAs(uid)
+          && get(/databases/$(database)/documents/users/$(uid)).data.role == 'carRental'
+          && request.resource.data.ownerUid == uid
+          && request.resource.data.keys().hasOnly(['ownerUid','workingHours','updatedAt'])
+          && request.resource.data.workingHours is string
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    match /stayBookings/{bookingId} {
+      function validRequest(data) {
+        return data.reference == bookingId
+          && (data.travelerUid == null || data.travelerUid is string)
+          && data.ownerUid is string
+          && data.roomId is string
+          && data.propertyId == data.ownerUid
+          && data.roomTypeId == data.roomId
+          && data.status in [
+            'pending', 'awaitingPayment', 'confirmed', 'ongoing',
+            'completed', 'rejected', 'expired', 'cancelled'
+          ]
+          && data.kind == 'stay'
+          && data['service'] is string
+          && data.traveler is string
+          && data.startAt is timestamp
+          && data.endAt is timestamp
+          && data.endAt > data.startAt
+          && data.quantity is int && data.quantity >= 1
+          && data.inventoryUnits is int && data.inventoryUnits >= 1
+          && data.quantity is int && data.quantity >= data.inventoryUnits
+          && data.rate is int && data.rate >= 0
+          && data.unitPrice is int && data.unitPrice >= 0
+          && data.discount is int && data.discount >= 0
+          && data.additionalCharges is int && data.additionalCharges >= 0
+          && data.additionalBookingCharges is int && data.additionalBookingCharges >= 0
+          && data.requestedAt is timestamp
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && (!('checkoutCharges' in data) || (data.checkoutCharges is int && data.checkoutCharges >= 0))
+          && (!('originalEndAt' in data) || data.originalEndAt is timestamp)
+          && (!('source' in data) || data.source in ['online', 'walkIn'])
+          && (!('walkInPayment' in data) || data.walkInPayment == null || data.walkInPayment in ['cash', 'online'])
+          && (!('guestPhone' in data) || data.guestPhone == null || data.guestPhone is string)
+          && (!('paymentReference' in data) || data.paymentReference == null || data.paymentReference is string)
+          && (!('paymentVerifiedBy' in data) || data.paymentVerifiedBy == null || data.paymentVerifiedBy is string)
+          && (!('assignedRoomNumbers' in data) || data.assignedRoomNumbers is list)
+          && (!('extensions' in data) || data.extensions is list)
+          && data.unitPrice == data.rate
+          && data.discount <= data.unitPrice * data.quantity
+          && data.keys().hasOnly([
+            'reference', 'service', 'kind', 'provider', 'location', 'image',
+            'promotionPercent', 'policy', 'startAt', 'endAt', 'option',
+            'traveler', 'guideName', 'propertyId', 'roomTypeId', 'guestCount',
+            'promotionId', 'promotionTitle', 'discountSnapshot', 'specifications',
+            'requests', 'inventoryUnits', 'rate', 'quantity', 'unit',
+            'additionalCharges', 'unitPrice', 'discount', 'additionalBookingCharges',
+            'status', 'requestedAt', 'acceptedAt', 'rejectedAt', 'cancelledAt',
+            'rejectionReason', 'acceptedBy', 'rejectedBy', 'paymentDeadline',
+            'paidAt', 'expiredAt', 'travelerUid', 'ownerUid', 'roomId',
+            'checkedInAt', 'checkedOutAt', 'checkedInBy', 'checkedOutBy',
+            'checkoutCharges', 'originalEndAt', 'source', 'walkInPayment',
+            'guestPhone', 'paymentReference', 'paymentVerifiedBy', 'assignedRoomNumbers', 'extensions',
+            'createdAt', 'updatedAt'
+          ]);
+      }
+
+      allow get, list: if request.auth != null
+        && (resource.data.travelerUid == request.auth.uid
+          || resource.data.ownerUid == request.auth.uid
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'guestHouse');
+
+      allow create: if request.auth != null
+        && validRequest(request.resource.data)
+        && exists(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid))
+        && get(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)).data.businessType == 'guestHouse'
+        && get(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)).data.profileStatus == 'complete'
+        && exists(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)/rooms/$(request.resource.data.roomId))
+        && get(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)/rooms/$(request.resource.data.roomId)).data.active == true
+        && request.resource.data.rate == get(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)/rooms/$(request.resource.data.roomId)).data.rate
+        && request.resource.data.inventoryUnits <= get(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)/rooms/$(request.resource.data.roomId)).data.units
+        && ((request.resource.data.travelerUid == request.auth.uid
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+            && request.resource.data.status == 'pending'
+            && request.resource.data.startAt > request.time
+            && request.resource.data.get('source', 'online') == 'online')
+          || (request.resource.data.travelerUid == null
+            && request.resource.data.ownerUid == request.auth.uid
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'guestHouse'
+            && request.resource.data.get('source', '') == 'walkIn'
+            && request.resource.data.status in ['confirmed', 'ongoing']
+            && request.resource.data.paidAt is timestamp
+            && request.resource.data.walkInPayment in ['cash', 'online']
+            && ((request.resource.data.status == 'confirmed'
+                && request.resource.data.checkedInAt == null)
+              || (request.resource.data.status == 'ongoing'
+                && request.resource.data.checkedInAt is timestamp))));
+
+      allow update: if validRequest(request.resource.data)
+        && resource.data.reference == request.resource.data.reference
+        && resource.data.ownerUid == request.resource.data.ownerUid
+        && resource.data.get('travelerUid', null) == request.resource.data.get('travelerUid', null)
+        && resource.data.roomId == request.resource.data.roomId
+        && resource.data.createdAt == request.resource.data.createdAt
+        && ((request.auth != null
+            && request.auth.uid == resource.data.ownerUid
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'guestHouse'
+            && ((resource.data.status == 'pending'
+                && request.resource.data.status in ['awaitingPayment', 'rejected']
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'acceptedAt', 'acceptedBy', 'paymentDeadline',
+                  'rejectionReason', 'rejectedAt', 'rejectedBy', 'updatedAt'
+                ]))
+              || (resource.data.status == 'awaitingPayment'
+                && request.resource.data.status == 'confirmed'
+                && resource.data.paymentDeadline > request.time
+                && request.resource.data.paidAt == request.time
+                && request.resource.data.paymentVerifiedBy == request.auth.uid
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'paidAt', 'paymentVerifiedBy', 'updatedAt'
+                ]))
+              || (resource.data.status == 'awaitingPayment'
+                && request.resource.data.status == 'expired'
+                && resource.data.paymentDeadline <= request.time
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'expiredAt', 'updatedAt'
+                ]))
+              || (resource.data.status == 'confirmed'
+                && request.resource.data.status == 'ongoing'
+                && request.resource.data.checkedInBy == request.auth.uid
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'checkedInAt', 'checkedInBy', 'updatedAt'
+                ]))
+              || (resource.data.status == 'ongoing'
+                && request.resource.data.status == 'completed'
+                && request.resource.data.checkedOutBy == request.auth.uid
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'checkedOutAt', 'checkedOutBy', 'checkoutCharges', 'updatedAt'
+                ]))
+              || (resource.data.status == 'ongoing'
+                && request.resource.data.status == 'ongoing'
+                && request.resource.data.endAt > resource.data.endAt
+                && request.resource.data.extensions is list
+                && request.resource.data.extensions.size() == resource.data.get('extensions', []).size() + 1
+                && request.resource.data.extensions.hasAll(resource.data.get('extensions', []))
+                && request.resource.data.extensions[request.resource.data.extensions.size() - 1].startAt == resource.data.endAt
+                && request.resource.data.extensions[request.resource.data.extensions.size() - 1].endAt == request.resource.data.endAt
+                && request.resource.data.extensions[request.resource.data.extensions.size() - 1].nights is int
+                && request.resource.data.extensions[request.resource.data.extensions.size() - 1].nights >= 1
+                && request.resource.data.extensions[request.resource.data.extensions.size() - 1].rooms == resource.data.inventoryUnits
+                && request.resource.data.extensions[request.resource.data.extensions.size() - 1].nightlyRate == resource.data.unitPrice
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'endAt', 'extensions', 'updatedAt'
+                ]))))
+          || (request.auth != null
+            && request.auth.uid == resource.data.travelerUid
+            && ((resource.data.status == 'pending'
+                && request.resource.data.status == 'cancelled'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'cancelledAt', 'updatedAt'
+                ]))
+              || (resource.data.status == 'awaitingPayment'
+                && request.resource.data.status in ['cancelled', 'expired']
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'cancelledAt', 'expiredAt', 'updatedAt'
+                ])
+                && (request.resource.data.status != 'expired'
+                  || resource.data.paymentDeadline <= request.time))
+              || (resource.data.status == 'confirmed'
+                && request.resource.data.status == 'cancelled'
+                && resource.data.startAt > request.time
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                  'status', 'cancelledAt', 'updatedAt'
+                ])))));
+
+      allow delete: if false;
+    }
+
+    match /{parentPath=**}/deals/{dealId} {
+      allow get, list: if request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+        && resource.data.published == true && resource.data.status == 'active';
+    }
+    match /{parentPath=**}/campaigns/{campaignId} {
+      allow get, list: if request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+        && resource.data.active == true;
+    }
+    match /{parentPath=**}/vehicles/{vehicleId} {
+      allow get, list: if request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+        && resource.data.status == 'available';
+    }
+
+    match /rentalBookings/{bookingId} {
+      allow get: if request.auth != null
+        && !exists(/databases/$(database)/documents/rentalBookings/$(bookingId))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['traveler','carRental'];
+      function rentalOwner(uid) {
+        return request.auth != null && request.auth.uid == uid
+          && get(/databases/$(database)/documents/users/$(uid)).data.role == 'carRental'
+          && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.businessType == 'carRental'
+          && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete';
+      }
+      function validRentalBooking(data) {
+        return data.bookingId == bookingId && data.ownerUid is string
+          && data.customer is string && data.phone is string && data.email is string
+          && data.vehicleId is string && data.pickup is string && data.dropoff is string
+          && data.startAt is timestamp && data.endAt is timestamp && data.endAt > data.startAt
+          && data.status in ['pending','awaitingPayment','confirmed','active','completed','cancelled','rejected']
+          && data.paymentStatus is string && data.paymentMethod is string
+          && data.paymentReference is string && data.source in ['online','walkIn']
+          && data.withDriver is bool
+          && (data.startOdometer == null || data.startOdometer is int)
+          && (data.endOdometer == null || data.endOdometer is int)
+          && data.handoverNotes is string && data.returnNotes is string
+          && data.extraCharges is int && data.extraCharges >= 0
+          && data.createdAt is timestamp && data.updatedAt is timestamp
+          && (!('travelerUid' in data) || data.travelerUid is string)
+          && (!('dailyRate' in data) || (data.dailyRate is int && data.dailyRate >= 0))
+          && (!('days' in data) || (data.days is int && data.days > 0 && data.days <= 365))
+          && (!('serviceSnapshot' in data) || data.serviceSnapshot is map)
+          && data.keys().hasOnly([
+            'bookingId','ownerUid','travelerUid','customer','phone','email','vehicleId',
+            'pickup','dropoff','startAt','endAt','status','paymentStatus','paymentMethod',
+            'paymentReference','source','withDriver','startOdometer','endOdometer',
+            'handoverNotes','returnNotes','extraCharges','createdAt','updatedAt',
+            'dailyRate','days','serviceSnapshot','acceptedAt','paidAt','paymentVerifiedBy'
+          ]);
+      }
+      function bookingOwnerExists(data) {
+        return exists(/databases/$(database)/documents/businessProfiles/$(data.ownerUid))
+          && get(/databases/$(database)/documents/businessProfiles/$(data.ownerUid)).data.businessType == 'carRental'
+          && get(/databases/$(database)/documents/businessProfiles/$(data.ownerUid)).data.profileStatus == 'complete';
+      }
+      function validOwnerStatusTransition() {
+        return (resource.data.status == 'pending'
+            && request.resource.data.status in ['rejected','cancelled'])
+          || (resource.data.status == 'pending'
+            && request.resource.data.status == 'awaitingPayment'
+            && request.resource.data.acceptedAt == request.time
+            && get(/databases/$(database)/documents/businessProfiles/$(resource.data.ownerUid)/vehicles/$(resource.data.vehicleId)).data.status == 'available'
+            && getAfter(/databases/$(database)/documents/businessProfiles/$(resource.data.ownerUid)/vehicles/$(resource.data.vehicleId)).data.currentBookingId == bookingId
+            && getAfter(/databases/$(database)/documents/businessProfiles/$(resource.data.ownerUid)/vehicles/$(resource.data.vehicleId)).data.status == 'reserved')
+          || (resource.data.status == 'awaitingPayment'
+            && request.resource.data.status in ['rejected','cancelled'])
+          || (resource.data.status == 'awaitingPayment'
+            && request.resource.data.status == 'confirmed'
+            && request.resource.data.paidAt == request.time
+            && request.resource.data.paymentVerifiedBy == request.auth.uid)
+          || (resource.data.status == 'confirmed'
+            && request.resource.data.status in ['active','cancelled'])
+          || (resource.data.status == 'active'
+            && request.resource.data.status == 'completed');
+      }
+      allow get, list: if (request.auth != null
+          && request.auth.uid == resource.data.ownerUid
+          && rentalOwner(resource.data.ownerUid))
+        || (request.auth != null && resource.data.travelerUid == request.auth.uid);
+      allow create: if validRentalBooking(request.resource.data)
+        && bookingOwnerExists(request.resource.data)
+        && exists(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)/vehicles/$(request.resource.data.vehicleId))
+        && ((rentalOwner(request.resource.data.ownerUid)
+            && request.resource.data.source == 'walkIn'
+            && request.resource.data.status == 'confirmed')
+          || (request.auth != null
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+            && request.resource.data.source == 'online'
+            && request.resource.data.travelerUid == request.auth.uid
+            && request.resource.data.status == 'pending'
+            && request.resource.data.startAt > request.time
+            && request.resource.data.dailyRate == get(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)/vehicles/$(request.resource.data.vehicleId)).data.dailyRate
+            && get(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)/vehicles/$(request.resource.data.vehicleId)).data.status == 'available'
+            && request.resource.data.days is int && request.resource.data.days > 0
+            && request.resource.data.endAt - request.resource.data.startAt > duration.value(request.resource.data.days - 1, 'd')
+            && request.resource.data.endAt - request.resource.data.startAt <= duration.value(request.resource.data.days, 'd')
+            && request.resource.data.extraCharges == 0
+            && request.resource.data.paymentStatus == 'Pending approval'
+            && request.resource.data.paymentReference == ''
+            && request.resource.data.startOdometer == null && request.resource.data.endOdometer == null
+            && request.resource.data.serviceSnapshot.name == get(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)/vehicles/$(request.resource.data.vehicleId)).data.name
+            && request.resource.data.serviceSnapshot.image == get(/databases/$(database)/documents/businessProfiles/$(request.resource.data.ownerUid)/vehicles/$(request.resource.data.vehicleId)).data.image
+            && !request.resource.data.keys().hasAny(['paidAt','acceptedAt','paymentVerifiedBy'])));
+      allow update: if validRentalBooking(request.resource.data)
+        && resource.data.bookingId == request.resource.data.bookingId
+        && resource.data.ownerUid == request.resource.data.ownerUid
+        && resource.data.get('travelerUid', null) == request.resource.data.get('travelerUid', null)
+        && resource.data.vehicleId == request.resource.data.vehicleId
+        && resource.data.startAt == request.resource.data.startAt
+        && resource.data.createdAt == request.resource.data.createdAt
+        && ((rentalOwner(resource.data.ownerUid)
+            && validOwnerStatusTransition()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'status','paymentStatus','paymentMethod','paymentReference','startOdometer',
+              'endOdometer','handoverNotes','returnNotes','extraCharges','updatedAt',
+              'acceptedAt','paidAt','paymentVerifiedBy'
+            ]))
+          || (request.auth != null
+            && request.auth.uid == resource.data.travelerUid
+            && resource.data.status in ['pending','awaitingPayment','confirmed']
+            && (resource.data.status != 'confirmed' || resource.data.startAt > request.time)
+            && request.resource.data.status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt'])));
+      allow delete: if false;
+    }
+
+    function agencyOwner(uid) {
+      return signedInAs(uid)
+        && get(/databases/$(database)/documents/users/$(uid)).data.role == 'travelAgency'
+        && get(/databases/$(database)/documents/users/$(uid)).data.profileStatus == 'complete'
+        && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.businessType == 'travelAgency'
+        && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete';
+    }
+    function agencyTraveler() {
+      return request.auth != null
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.profileStatus == 'complete';
+    }
+    match /businessProfiles/{uid}/packages/{id} {
+      function validPackage(d) {
+        return d.ownerUid == uid && d.title is string && d.title.size() > 0
+          && d.destination is string && d.description is string && d.image is string
+          && d.images is list && d.images.size() <= 4 && d.inclusions is list
+          && d.startAt is timestamp && d.endAt is timestamp && d.endAt > d.startAt
+          && d.price is int && d.price > 0 && d.capacity is int && d.capacity > 0
+          && d.reservedSeats is int && d.reservedSeats >= 0 && d.reservedSeats <= d.capacity
+          && (d.lastBookingId == null || d.lastBookingId is string)
+          && d.status in ['draft','published','archived'] && d.agencyName is string
+          && d.agencyPhone is string && d.agencyAddress is string
+          && d.createdAt is timestamp && d.updatedAt == request.time
+          && d.keys().hasOnly(['ownerUid','title','destination','description','image','images',
+            'inclusions','startAt','endAt','price','capacity','reservedSeats','lastBookingId',
+            'status','agencyName','agencyPhone','agencyAddress','createdAt','updatedAt']);
+      }
+      function seatChange() {
+        let d = request.resource.data;
+        let b = getAfter(/databases/$(database)/documents/agencyBookings/$(d.lastBookingId)).data;
+        return d.diff(resource.data).affectedKeys().hasOnly(['reservedSeats','lastBookingId','updatedAt'])
+          && b.ownerUid == uid && b.packageId == id
+          && ((b.seatsHeld == true && b.status in ['awaitingPayment','confirmed']
+              && d.reservedSeats == resource.data.reservedSeats + b.travelers
+              && (!exists(/databases/$(database)/documents/agencyBookings/$(d.lastBookingId))
+                || get(/databases/$(database)/documents/agencyBookings/$(d.lastBookingId)).data.seatsHeld == false))
+            || (b.seatsHeld == false && b.status in ['cancelled','completed']
+              && get(/databases/$(database)/documents/agencyBookings/$(d.lastBookingId)).data.seatsHeld == true
+              && d.reservedSeats == resource.data.reservedSeats - b.travelers));
+      }
+      allow read: if agencyOwner(uid);
+      allow create: if agencyOwner(uid) && validPackage(request.resource.data)
+        && request.resource.data.reservedSeats == 0 && request.resource.data.lastBookingId == null
+        && request.resource.data.createdAt == request.time;
+      allow update: if validPackage(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt
+        && ((agencyOwner(uid) && (
+            (request.resource.data.reservedSeats == resource.data.reservedSeats
+              && request.resource.data.lastBookingId == resource.data.lastBookingId
+              && (resource.data.reservedSeats == 0 || (request.resource.data.startAt == resource.data.startAt
+                && request.resource.data.endAt == resource.data.endAt
+                && request.resource.data.status == resource.data.status)))
+            || seatChange()))
+          || (agencyTraveler() && seatChange()
+            && getAfter(/databases/$(database)/documents/agencyBookings/$(request.resource.data.lastBookingId)).data.travelerUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/agencyBookings/$(request.resource.data.lastBookingId)).data.status == 'cancelled'));
+      allow delete: if false;
+    }
+    match /{path=**}/packages/{id} {
+      allow get, list: if agencyTraveler() && resource.data.status == 'published';
+    }
+    match /businessProfiles/{uid}/agencyDeals/{id} {
+      function validDeal(d) {
+        return d.ownerUid == uid && d.title is string && d.description is string
+          && d.image is string && d.images is list && d.images.size() <= 4
+          && d.terms is string && d.packageIds is list && d.discountType in ['percent','fixed']
+          && d.discountValue is int && d.discountValue > 0
+          && (d.discountType != 'percent' || d.discountValue <= 100)
+          && d.minimumTravelers is int && d.minimumTravelers > 0
+          && (d.redemptionLimit == null || (d.redemptionLimit is int && d.redemptionLimit > 0))
+          && d.published is bool && d.ended is bool
+          && d.startAt is timestamp && d.endAt is timestamp && d.endAt > d.startAt
+          && d.createdAt is timestamp && d.updatedAt == request.time
+          && (!('redemptions' in d) || (d.redemptions is int && d.redemptions >= 0))
+          && d.keys().hasOnly(['ownerUid','title','description','image','images','terms','packageIds',
+            'discountType','discountValue','minimumTravelers','redemptionLimit','redemptions',
+            'published','ended','startAt','endAt','createdAt','updatedAt']);
+      }
+      allow read: if agencyOwner(uid);
+      allow create: if agencyOwner(uid) && validDeal(request.resource.data) && request.resource.data.createdAt == request.time;
+      allow update: if agencyOwner(uid) && validDeal(request.resource.data)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+    match /{path=**}/agencyDeals/{id} {
+      allow get, list: if agencyTraveler() && resource.data.published == true && resource.data.ended == false;
+    }
+    match /businessProfiles/{uid}/agencySettings/{id} {
+      allow read: if agencyOwner(uid);
+      allow create, update: if agencyOwner(uid) && id == 'company'
+        && request.resource.data.ownerUid == uid && request.resource.data.updatedAt == request.time
+        && request.resource.data.get('name', '') is string
+        && request.resource.data.get('address', '') is string && request.resource.data.get('phone', '') is string
+        && request.resource.data.get('email', '') is string && request.resource.data.get('description', '') is string
+        && request.resource.data.get('ownerName', '') is string && request.resource.data.get('ownerPhone', '') is string
+        && request.resource.data.get('ownerEmail', '') is string && request.resource.data.get('walkInAccount', '') is string
+        && (request.resource.data.get('walkInBankQr', null) == null || request.resource.data.walkInBankQr is string)
+        && request.resource.data.get('areas', []) is list
+        && request.resource.data.get('bookingRequests', true) is bool
+        && request.resource.data.get('departureReminders', true) is bool
+        && request.resource.data.get('campaignUpdates', false) is bool
+        && request.resource.data.keys().hasOnly(['ownerUid','updatedAt','name','address','phone','email',
+          'description','areas','ownerName','ownerPhone','ownerEmail','walkInAccount','walkInBankQr',
+          'bookingRequests','departureReminders','campaignUpdates']);
+      allow delete: if false;
+    }
+    match /businessProfiles/{uid}/agencyNotifications/{id} {
+      allow read: if agencyOwner(uid);
+      allow create: if agencyOwner(uid) && request.resource.data.ownerUid == uid
+        && request.resource.data.title is string && request.resource.data.message is string
+        && request.resource.data.read == false && request.resource.data.createdAt == request.time
+        && request.resource.data.keys().hasOnly(['ownerUid','title','message','bookingId','packageId','dealId','read','createdAt']);
+      allow update: if agencyOwner(uid) && request.resource.data.read is bool
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow delete: if false;
+    }
+    match /agencyBookings/{id} {
+      function pkg(d) {
+        return get(/databases/$(database)/documents/businessProfiles/$(d.ownerUid)/packages/$(d.packageId)).data;
+      }
+      function afterPackage(d) {
+        return getAfter(/databases/$(database)/documents/businessProfiles/$(d.ownerUid)/packages/$(d.packageId)).data;
+      }
+      function valid(d) {
+        return d.ownerUid is string && d.packageId is string
+          && (d.travelerUid == null || d.travelerUid is string)
+          && d.customer is string && d.customer.size() > 0 && d.phone is string && d.phone.size() > 0
+          && d.email is string && d.travelers is int && d.travelers > 0 && d.travelers <= 50
+          && d.unitPrice is int && d.unitPrice > 0 && d.amount is int && d.amount >= 0
+          && d.discountAmount is int && d.discountAmount >= 0
+          && d.amount == d.unitPrice * d.travelers - d.discountAmount
+          && (d.dealId == null || d.dealId is string)
+          && d.status in ['pending','awaitingPayment','confirmed','completed','cancelled']
+          && d.source in ['online','walkIn'] && d.seatsHeld is bool
+          && d.startAt is timestamp && d.endAt is timestamp && d.endAt > d.startAt
+          && d.serviceSnapshot is map && d.paymentMethod is string && d.paymentReference is string
+          && d.paymentStatus is string && d.createdAt is timestamp && d.updatedAt == request.time
+          && d.keys().hasOnly(['ownerUid','travelerUid','packageId','customer','phone','email','travelers',
+            'unitPrice','amount','discountAmount','dealId','status','seatsHeld','source','startAt','endAt',
+            'serviceSnapshot','paymentMethod','paymentReference','paymentStatus','paidAt','paymentVerifiedBy',
+            'acceptedAt','createdAt','updatedAt']);
+      }
+      function validDiscount(d) {
+        let offer = get(/databases/$(database)/documents/businessProfiles/$(d.ownerUid)/agencyDeals/$(d.dealId)).data;
+        let raw = offer.discountType == 'percent' ? d.unitPrice * d.travelers * offer.discountValue / 100 : offer.discountValue * d.travelers;
+        let amount = int(raw > d.unitPrice * d.travelers ? d.unitPrice * d.travelers : raw);
+        return offer.published == true && offer.ended == false && offer.ownerUid == d.ownerUid
+          && offer.startAt <= request.time && offer.endAt + duration.value(1, 'd') > request.time
+          && d.travelers >= offer.minimumTravelers
+          && (offer.packageIds.size() == 0 || d.packageId in offer.packageIds)
+          && (offer.redemptionLimit == null || offer.get('redemptions', 0) < offer.redemptionLimit)
+          && d.discountAmount == amount;
+      }
+      function holds(d) {
+        return d.seatsHeld == true && afterPackage(d).lastBookingId == id
+          && afterPackage(d).reservedSeats == pkg(d).reservedSeats + d.travelers;
+      }
+      function releases(d) {
+        return d.seatsHeld == false && (resource.data.seatsHeld == false
+          || (afterPackage(d).lastBookingId == id
+            && afterPackage(d).reservedSeats == pkg(d).reservedSeats - d.travelers));
+      }
+      allow get: if request.auth != null && !exists(/databases/$(database)/documents/agencyBookings/$(id))
+        && (agencyTraveler() || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'travelAgency');
+      allow get, list: if request.auth != null &&
+        ((resource.data.travelerUid == request.auth.uid && agencyTraveler()) || agencyOwner(resource.data.ownerUid));
+      allow create: if valid(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && pkg(request.resource.data).ownerUid == request.resource.data.ownerUid
+        && pkg(request.resource.data).status == 'published'
+        && request.resource.data.startAt == pkg(request.resource.data).startAt
+        && request.resource.data.endAt == pkg(request.resource.data).endAt
+        && request.resource.data.startAt > request.time
+        && request.resource.data.unitPrice == pkg(request.resource.data).price
+        && request.resource.data.serviceSnapshot.name == pkg(request.resource.data).title
+        && request.resource.data.serviceSnapshot.provider == pkg(request.resource.data).agencyName
+        && request.resource.data.serviceSnapshot.location == pkg(request.resource.data).destination
+        && request.resource.data.serviceSnapshot.image == pkg(request.resource.data).image
+        && request.resource.data.serviceSnapshot.specifications == pkg(request.resource.data).inclusions
+        && pkg(request.resource.data).reservedSeats + request.resource.data.travelers <= pkg(request.resource.data).capacity
+        && ((agencyTraveler() && request.resource.data.travelerUid == request.auth.uid
+            && request.resource.data.source == 'online' && request.resource.data.status == 'pending'
+            && request.resource.data.seatsHeld == false
+            && ((request.resource.data.dealId == null && request.resource.data.discountAmount == 0) || validDiscount(request.resource.data)) && request.resource.data.paymentReference == ''
+            && request.resource.data.paymentMethod == 'Online' && request.resource.data.paymentStatus == 'Pending approval'
+            && !request.resource.data.keys().hasAny(['paidAt','paymentVerifiedBy','acceptedAt']))
+          || (agencyOwner(request.resource.data.ownerUid) && request.resource.data.travelerUid == null
+            && request.resource.data.source == 'walkIn' && request.resource.data.status == 'confirmed'
+            && holds(request.resource.data) && request.resource.data.paidAt == request.time
+            && request.resource.data.paymentVerifiedBy == request.auth.uid));
+      allow update: if valid(request.resource.data)
+        && ((resource.data.status == 'awaitingPayment' && request.resource.data.status == 'confirmed')
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paidAt','paymentVerifiedBy']))
+        && ((resource.data.status == 'pending' && request.resource.data.status == 'awaitingPayment')
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['acceptedAt']))
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status','seatsHeld','paymentStatus','acceptedAt','paidAt','paymentVerifiedBy','updatedAt'])
+        && ((agencyOwner(resource.data.ownerUid) && (
+            (resource.data.status == 'pending' && request.resource.data.status == 'awaitingPayment'
+              && request.resource.data.acceptedAt == request.time && holds(request.resource.data)
+              && (resource.data.dealId == null || (validDiscount(resource.data)
+                && getAfter(/databases/$(database)/documents/businessProfiles/$(resource.data.ownerUid)/agencyDeals/$(resource.data.dealId)).data.redemptions
+                  == get(/databases/$(database)/documents/businessProfiles/$(resource.data.ownerUid)/agencyDeals/$(resource.data.dealId)).data.get('redemptions', 0) + 1))
+              && pkg(resource.data).status == 'published' && resource.data.startAt > request.time
+              && resource.data.startAt == pkg(resource.data).startAt && resource.data.endAt == pkg(resource.data).endAt)
+            || (resource.data.status == 'awaitingPayment' && request.resource.data.status == 'confirmed'
+              && request.resource.data.seatsHeld == resource.data.seatsHeld
+              && request.resource.data.paidAt == request.time && request.resource.data.paymentVerifiedBy == request.auth.uid)
+            || (resource.data.status == 'confirmed' && request.resource.data.status == 'completed'
+              && resource.data.endAt <= request.time && releases(request.resource.data))
+            || (resource.data.status in ['pending','awaitingPayment','confirmed']
+              && request.resource.data.status == 'cancelled' && releases(request.resource.data))))
+          || (agencyTraveler() && resource.data.travelerUid == request.auth.uid
+            && resource.data.status in ['pending','awaitingPayment','confirmed']
+            && resource.data.startAt > request.time && request.resource.data.status == 'cancelled'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','seatsHeld','updatedAt'])
+            && releases(request.resource.data)));
+      allow delete: if false;
+    }
+
+
+    match /publicProviderProfiles/{uid} {
+      function matchesBusiness(d) {
+        let b = get(/databases/$(database)/documents/businessProfiles/$(uid)).data;
+        return d.ownerUid == uid && d.businessType == b.businessType && b.profileStatus == 'complete'
+          && d.name == b.businessName && d.phone == b.phone && d.address == b.address
+          && d.coverImage == b.get('coverImageRef', '') && d.updatedAt == request.time
+          && d.keys().hasOnly(['ownerUid','businessType','name','phone','address','coverImage','updatedAt']);
+      }
+      allow get, list: if request.auth != null;
+      allow create, update: if signedInAs(uid) && matchesBusiness(request.resource.data);
+      allow delete: if false;
+    }
+    match /businessProfiles/{uid}/serviceReviews/{bookingId} {
+      function booking(data) {
+        return data.bookingKind == 'car'
+          ? get(/databases/$(database)/documents/rentalBookings/$(bookingId)).data
+          : get(/databases/$(database)/documents/agencyBookings/$(bookingId)).data;
+      }
+      function valid(d) {
+        return d.ownerUid == uid && d.bookingId == bookingId && d.bookingKind in ['car','tour']
+          && get(/databases/$(database)/documents/businessProfiles/$(uid)).data.businessType == (d.bookingKind == 'car' ? 'carRental' : 'travelAgency')
+          && d.travelerUid is string && d.stars is int && d.stars >= 1 && d.stars <= 5
+          && d.comment is string && d.comment.size() <= 500 && d.createdAt is timestamp
+          && d.response is string && d.reported is bool && d.status in ['published','reported']
+          && d.keys().hasOnly(['ownerUid','bookingId','bookingKind','travelerUid','stars','comment','createdAt','response','reported','status','respondedAt','reportedAt']);
+      }
+      allow get, list: if request.auth != null && (signedInAs(uid) || resource.data.travelerUid == request.auth.uid || resource.data.status in ['published','reported']);
+      allow create: if request.auth != null && valid(request.resource.data)
+        && request.resource.data.travelerUid == request.auth.uid
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+        && booking(request.resource.data).travelerUid == request.auth.uid
+        && booking(request.resource.data).ownerUid == uid && booking(request.resource.data).status == 'completed'
+        && request.resource.data.createdAt == request.time && request.resource.data.response == ''
+        && request.resource.data.reported == false && request.resource.data.status == 'published'
+        && !request.resource.data.keys().hasAny(['respondedAt','reportedAt']);
+      allow update: if signedInAs(uid) && valid(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['response','respondedAt'])
+        && request.resource.data.response.size() > 0 && request.resource.data.response.size() <= 600
+        && request.resource.data.respondedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /publicGuestHouses/{uid} {
+      function validPublicListing(data) {
+        return data.ownerUid == uid
+          && data.profileStatus == 'complete'
+          && data.businessName is string
+          && data.email is string
+          && data.phone is string
+          && data.address is string
+          && data.description is string
+          && data.amenities is string
+          && data.policies is string
+          && data.createdAt is timestamp
+          && data.updatedAt is timestamp
+          && (!('coverImageRef' in data) || data.coverImageRef is string)
+          && data.keys().hasOnly([
+            'ownerUid', 'profileStatus', 'businessName', 'email', 'phone',
+            'address', 'description', 'amenities', 'policies', 'coverImageRef',
+            'createdAt', 'updatedAt'
+          ]);
+      }
+
+      allow get, list: if signedInAs(uid)
+        || (request.auth != null
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'traveler'
+          && resource.data.profileStatus == 'complete');
+
+      allow create: if signedInAs(uid)
+        && validPublicListing(request.resource.data)
+        && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse'
+        && getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.ownerUid == uid
+        && getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.businessType == 'guestHouse'
+        && getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.profileStatus == 'complete'
+        && request.resource.data.businessName == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.businessName
+        && request.resource.data.email == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.email
+        && request.resource.data.phone == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.phone
+        && request.resource.data.address == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.address
+        && request.resource.data.description == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.description
+        && request.resource.data.amenities == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.get('amenities', '')
+        && request.resource.data.policies == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.get('policies', '')
+        && request.resource.data.get('coverImageRef', '') == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.get('coverImageRef', '');
+
+      allow update: if signedInAs(uid)
+        && validPublicListing(request.resource.data)
+        && resource.data.ownerUid == uid
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && get(/databases/$(database)/documents/users/$(uid)).data.role == 'guestHouse'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'businessName', 'email', 'phone', 'address', 'description',
+          'amenities', 'policies', 'coverImageRef', 'updatedAt'
+        ])
+        && request.resource.data.businessName == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.businessName
+        && request.resource.data.email == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.email
+        && request.resource.data.phone == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.phone
+        && request.resource.data.address == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.address
+        && request.resource.data.description == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.description
+        && request.resource.data.amenities == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.get('amenities', '')
+        && request.resource.data.policies == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.get('policies', '')
+        && request.resource.data.get('coverImageRef', '') == getAfter(/databases/$(database)/documents/businessProfiles/$(uid)).data.get('coverImageRef', '');
+
+      allow delete: if false;
+    }
+  }
+}

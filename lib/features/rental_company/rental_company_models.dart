@@ -20,6 +20,7 @@ extension RentalVehicleStatusLabel on RentalVehicleStatus {
 
 enum RentalBookingStatus {
   pending,
+  awaitingPayment,
   confirmed,
   active,
   completed,
@@ -32,6 +33,7 @@ enum RentalBookingSource { online, walkIn }
 extension RentalBookingStatusLabel on RentalBookingStatus {
   String get label => switch (this) {
     RentalBookingStatus.pending => 'Pending',
+    RentalBookingStatus.awaitingPayment => 'Awaiting Payment',
     RentalBookingStatus.confirmed => 'Confirmed',
     RentalBookingStatus.active => 'Active rental',
     RentalBookingStatus.completed => 'Completed',
@@ -63,8 +65,10 @@ class RentalVehicle {
     this.photos = const [],
     this.lastServiceOdometer = 42000,
     this.odometer = 48620,
+    this.description = '',
   });
   final String id;
+  String description;
   String name,
       make,
       model,
@@ -95,8 +99,8 @@ class RentalCompany {
     this.ownerPhone = '',
     this.coverImage = 'intro_cars',
     this.fleetSize = 0,
-    this.rating = 4.8,
-    this.reviews = 186,
+    this.rating = 0,
+    this.reviews = 0,
     this.verified = true,
     this.walkInAccount = '',
     this.walkInBankQr,
@@ -207,12 +211,18 @@ class RentalNotification {
     required this.time,
     required this.icon,
     this.read = false,
+    this.bookingId,
+    this.vehicleId,
+    this.campaignId,
   });
   final String id;
   String title, body;
   DateTime time;
   IconData icon;
   bool read;
+  final String? bookingId;
+  final String? vehicleId;
+  final String? campaignId;
 }
 
 class VehicleInspection {

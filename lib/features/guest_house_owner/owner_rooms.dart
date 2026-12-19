@@ -12,9 +12,11 @@ class OwnerRooms extends StatefulWidget {
     super.key,
     required this.property,
     required this.repository,
+    this.initialAvailability,
   });
   final DemoProperty property;
   final DemoBookingRepository repository;
+  final String? initialAvailability;
 
   @override
   State<OwnerRooms> createState() => _OwnerRoomsState();
@@ -33,7 +35,14 @@ enum _RoomAvailability {
 
 class _OwnerRoomsState extends State<OwnerRooms> {
   String _query = '';
-  _RoomAvailability? _availability;
+  late _RoomAvailability? _availability = switch (widget.initialAvailability) {
+    'Available' => _RoomAvailability.available,
+    'Booked' => _RoomAvailability.booked,
+    'Maintenance' => _RoomAvailability.maintenance,
+    'Active' => _RoomAvailability.active,
+    'Inactive' => _RoomAvailability.inactive,
+    _ => null,
+  };
   RoomCategory? _category;
   int? _seats;
 
@@ -146,7 +155,7 @@ class _OwnerRoomsState extends State<OwnerRooms> {
         if (rooms.isEmpty) const Text('No rooms match these filters.'),
         for (final room in rooms)
           Padding(
-            padding: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.only(bottom: 14),
             child: _roomCard(context, room, records, now),
           ),
       ],
@@ -287,87 +296,130 @@ class _OwnerRoomsState extends State<OwnerRooms> {
   ) {
     final totals = widget.property.inventory(room, records, now, now);
     final theme = Theme.of(context);
-    return Card.outlined(
+    final colors = theme.colorScheme;
+    final format = MaterialLocalizations.of(context);
+    final (status, statusIcon, accent) = _roomStatus(
+      context,
+      room,
+      available: totals.available,
+      maintenance: totals.maintenance,
+      occupied: totals.occupied,
+    );
+    return Card(
+      margin: EdgeInsets.zero,
+      elevation: 1,
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(SafarCorners.feature),
+        side: BorderSide(color: colors.outlineVariant),
+      ),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _details(room),
-        child: Padding(
-          padding: const EdgeInsets.all(10),
-          child: Column(
+      child: Stack(
+        children: [
+          Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              Stack(
                 children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: SafarPhoto(
-                      room.image,
-                      width: 100,
-                      height: 94,
-                      fit: BoxFit.cover,
+                  SafarPhoto(
+                    room.image,
+                    width: double.infinity,
+                    height: 164,
+                    semanticLabel: 'Cover photo for ${room.name}',
+                  ),
+                  PositionedDirectional(
+                    top: 12,
+                    start: 12,
+                    child: _RoomStatusBadge(
+                      label: status,
+                      icon: statusIcon,
+                      accent: accent,
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  if (room.advertisementPhoto != null || room.photos.isNotEmpty)
+                    PositionedDirectional(
+                      end: 12,
+                      bottom: 12,
+                      child: _RoomImageBadge(
+                        icon: Icons.photo_library_outlined,
+                        text: '${{room.image, ...room.photos}.length}',
+                      ),
+                    ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 13, 14, 14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 10,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            room.name,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(Icons.chevron_right, color: colors.primary),
+                      ],
+                    ),
+                    Wrap(
+                      spacing: 14,
+                      runSpacing: 6,
+                      children: [
+                        _RoomCaption(
+                          Icons.people_outline,
+                          '${room.capacity} guests',
+                        ),
+                        _RoomCaption(Icons.bed_outlined, room.beds),
+                        if (room.isPooled && room.roomNumber != null)
+                          _RoomCaption(Icons.tag, 'Room ${room.roomNumber}'),
+                      ],
+                    ),
+                    const Divider(height: 1),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      runSpacing: 6,
                       children: [
                         Text(
-                          room.name,
-                          style: theme.textTheme.titleSmall?.copyWith(
+                          'Rs. ${format.formatDecimal(room.rate)} / night',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: colors.primary,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                        Text(
-                          '${room.capacity} guests · ${room.beds}',
-                          style: theme.textTheme.bodySmall,
-                        ),
-                        if (room.isPooled && room.roomNumber != null)
+                        if (room.isPooled)
                           Text(
-                            'Room ${room.roomNumber}',
-                            style: theme.textTheme.labelMedium,
+                            '${totals.available} of ${room.units} available',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
                           ),
-                        Text(room.amenities, style: theme.textTheme.bodySmall),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Rs. ${room.rate} / night',
-                          style: theme.textTheme.labelLarge,
-                        ),
-                        Text(
-                          room.active
-                              ? 'Active · ${room.units} total units'
-                              : 'Inactive · ${room.units} units',
-                        ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '${totals.available} available · ${totals.occupied} occupied · ${totals.reserved} reserved · ${totals.maintenance} maintenance',
-                style: theme.textTheme.bodySmall,
-              ),
-              Wrap(
-                spacing: 6,
-                children: [
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.tune, size: 16),
-                    onPressed: () => _details(room),
-                    label: const Text('Manage'),
-                  ),
-                  FilledButton.icon(
-                    icon: const Icon(Icons.edit_outlined, size: 16),
-                    onPressed: () =>
-                        openRoomEditor(context, widget.property, room: room),
-                    label: const Text('Edit'),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
-        ),
+          Positioned.fill(
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: () => _details(room),
+                hoverColor: colors.primary.withValues(alpha: .06),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -387,6 +439,129 @@ class _OwnerRoomsState extends State<OwnerRooms> {
 
 enum _RoomDetailAction { maintenance, listing }
 
+(String, IconData, Color) _roomStatus(
+  BuildContext context,
+  RoomType room, {
+  required int available,
+  required int maintenance,
+  required int occupied,
+}) {
+  final theme = Theme.of(context);
+  final colors = theme.colorScheme;
+  final status =
+      theme.extension<SafarStatusColors>() ??
+      (theme.brightness == Brightness.dark
+          ? SafarStatusColors.dark
+          : SafarStatusColors.light);
+  if (!room.active)
+    return ('Inactive', Icons.visibility_off_outlined, colors.onSurfaceVariant);
+  if (available > 0)
+    return ('Available', Icons.check_circle_outline, status.success);
+  if (maintenance > 0)
+    return ('Maintenance', Icons.build_outlined, status.warning);
+  if (occupied > 0) return ('Occupied', Icons.bed_outlined, status.occupied);
+  return ('Reserved', Icons.event_available_outlined, status.reserved);
+}
+
+class _RoomStatusBadge extends StatelessWidget {
+  const _RoomStatusBadge({
+    required this.label,
+    required this.icon,
+    required this.accent,
+  });
+
+  final String label;
+  final IconData icon;
+  final Color accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: theme.colorScheme.surface,
+        shape: const StadiumBorder(),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 5,
+          children: [
+            Icon(icon, size: 15, color: accent),
+            Text(
+              label,
+              style: theme.textTheme.labelMedium?.copyWith(
+                color: accent,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RoomCaption extends StatelessWidget {
+  const _RoomCaption(this.icon, this.text);
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 5,
+      children: [
+        Icon(icon, size: 16, color: theme.colorScheme.primary),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RoomImageBadge extends StatelessWidget {
+  const _RoomImageBadge({required this.icon, required this.text});
+
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: ShapeDecoration(
+      color: Colors.black.withValues(alpha: .66),
+      shape: const StadiumBorder(),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 6,
+        children: [
+          Icon(icon, size: 16, color: Colors.white),
+          Text(
+            text,
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: Colors.white, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class _OwnerRoomDetails extends StatelessWidget {
   const _OwnerRoomDetails({
     required this.roomId,
@@ -400,7 +575,19 @@ class _OwnerRoomDetails extends StatelessWidget {
 
   Future<void> _toggleListing(BuildContext context, RoomType room) async {
     if (!room.active) {
-      property.saveRoom(room.copyWith(active: true));
+      try {
+        await property.saveRoom(room.copyWith(active: true));
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Room availability could not be saved. Check your connection.',
+              ),
+            ),
+          );
+        }
+      }
       return;
     }
     final confirmed = await showDialog<bool>(
@@ -424,7 +611,19 @@ class _OwnerRoomDetails extends StatelessWidget {
     );
     if (context.mounted && confirmed == true) {
       final current = property.rooms.firstWhere((room) => room.id == roomId);
-      property.saveRoom(current.copyWith(active: false));
+      try {
+        await property.saveRoom(current.copyWith(active: false));
+      } catch (_) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Room availability could not be saved. Check your connection.',
+              ),
+            ),
+          );
+        }
+      }
     }
   }
 
@@ -465,6 +664,14 @@ class _OwnerRoomDetails extends StatelessWidget {
           .split(',')
           .map((amenity) => amenity.trim())
           .where((amenity) => amenity.isNotEmpty);
+      final totals = property.inventory(room, records, today, DateTime.now());
+      final (status, statusIcon, accent) = _roomStatus(
+        context,
+        room,
+        available: totals.available,
+        maintenance: totals.maintenance,
+        occupied: totals.occupied,
+      );
       return Scaffold(
         appBar: AppBar(
           title: Text(room.name, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -502,17 +709,53 @@ class _OwnerRoomDetails extends StatelessWidget {
         body: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           children: [
-            _RoomPhoto(photos: gallery, index: 0, banner: true),
+            _RoomPhoto(
+              photos: gallery,
+              index: 0,
+              roomName: room.name,
+              banner: true,
+              bannerBadge: _RoomStatusBadge(
+                label: status,
+                icon: statusIcon,
+                accent: accent,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 16, 4, 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 6,
+                children: [
+                  Text(
+                    room.name,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text.rich(
+                    TextSpan(
+                      text: 'Rs. ${format.formatDecimal(room.rate)}',
+                      children: [
+                        TextSpan(
+                          text: '  / night',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      color: colors.primary,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
             _RoomDetailSection(
               title: 'Room details',
               icon: Icons.meeting_room_outlined,
               children: [
-                Text(
-                  'Rs. ${format.formatDecimal(room.rate)} / night',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    color: colors.primary,
-                  ),
-                ),
                 Row(
                   spacing: 8,
                   children: [
@@ -547,12 +790,18 @@ class _OwnerRoomDetails extends StatelessWidget {
                     ),
                   ],
                 ),
-                Text('${room.adults} adults · ${room.children} children'),
-                if (room.description.trim().isNotEmpty) Text(room.description),
-                if (room.policies.trim().isNotEmpty) ...[
-                  Text('Room policies', style: theme.textTheme.titleSmall),
-                  Text(room.policies),
-                ],
+              ],
+            ),
+            _RoomDetailSection(
+              title: 'About Room',
+              icon: Icons.info_outline_rounded,
+              children: [
+                Text(
+                  room.description.trim().isEmpty
+                      ? 'No room description has been added yet.'
+                      : room.description,
+                  style: theme.textTheme.bodyMedium?.copyWith(height: 1.6),
+                ),
               ],
             ),
             if (amenities.isNotEmpty)
@@ -566,9 +815,16 @@ class _OwnerRoomDetails extends StatelessWidget {
                     children: [
                       for (final amenity in amenities)
                         Chip(
+                          avatar: Icon(
+                            Icons.check_rounded,
+                            size: 16,
+                            color: colors.primary,
+                          ),
+                          backgroundColor: colors.surfaceContainerLow,
+                          side: BorderSide(color: colors.outlineVariant),
                           label: Text(
                             amenity,
-                            style: theme.textTheme.bodyLarge,
+                            style: theme.textTheme.bodyMedium,
                           ),
                         ),
                     ],
@@ -585,11 +841,19 @@ class _OwnerRoomDetails extends StatelessWidget {
                       spacing: 8,
                       children: [
                         Expanded(
-                          child: _RoomPhoto(photos: gallery, index: index + 1),
+                          child: _RoomPhoto(
+                            photos: gallery,
+                            index: index + 1,
+                            roomName: room.name,
+                          ),
                         ),
                         Expanded(
                           child: index + 1 < detailPhotos.length
-                              ? _RoomPhoto(photos: gallery, index: index + 2)
+                              ? _RoomPhoto(
+                                  photos: gallery,
+                                  index: index + 2,
+                                  roomName: room.name,
+                                )
                               : const SizedBox.shrink(),
                         ),
                       ],
@@ -665,65 +929,23 @@ class _RoomPhoto extends StatelessWidget {
   const _RoomPhoto({
     required this.photos,
     required this.index,
+    required this.roomName,
     this.banner = false,
+    this.bannerBadge,
   });
 
   final List<String> photos;
   final int index;
+  final String roomName;
   final bool banner;
+  final Widget? bannerBadge;
 
-  void _preview(BuildContext context) {
-    var selected = index;
-    showDialog<void>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) => Dialog(
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: InteractiveViewer(
-                  key: ValueKey(selected),
-                  maxScale: 4,
-                  child: SafarPhoto(
-                    photos[selected],
-                    width: double.infinity,
-                    fit: BoxFit.contain,
-                  ),
-                ),
-              ),
-              if (photos.length > 1)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      tooltip: 'Previous photo',
-                      onPressed: selected > 0
-                          ? () => update(() => selected--)
-                          : null,
-                      icon: const Icon(Icons.chevron_left),
-                    ),
-                    Text('${selected + 1} / ${photos.length}'),
-                    IconButton(
-                      tooltip: 'Next photo',
-                      onPressed: selected + 1 < photos.length
-                          ? () => update(() => selected++)
-                          : null,
-                      icon: const Icon(Icons.chevron_right),
-                    ),
-                  ],
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Close'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  void _preview(BuildContext context) => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (context) =>
+          _RoomGallery(photos: photos, initialIndex: index, roomName: roomName),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => Material(
@@ -731,27 +953,139 @@ class _RoomPhoto extends StatelessWidget {
       banner ? SafarCorners.feature : SafarCorners.control,
     ),
     clipBehavior: Clip.antiAlias,
-    child: InkWell(
-      onTap: () => _preview(context),
-      child: Stack(
-        children: [
-          SafarPhoto(
-            photos[index],
-            width: double.infinity,
-            height: banner ? 218 : 112,
-            semanticLabel: banner ? 'Room banner photo' : 'Room detail photo',
+    child: Stack(
+      children: [
+        AspectRatio(
+          aspectRatio: banner ? 1.65 : 1.35,
+          child: SafarPhoto(photos[index], fit: BoxFit.cover),
+        ),
+        if (bannerBadge case final badge?)
+          PositionedDirectional(top: 12, start: 12, child: badge),
+        Positioned.fill(
+          child: Material(
+            type: MaterialType.transparency,
+            child: Semantics(
+              label: 'Open photo ${index + 1} of ${photos.length}',
+              button: true,
+              child: InkWell(onTap: () => _preview(context)),
+            ),
           ),
-          if (banner)
-            PositionedDirectional(
-              bottom: 8,
-              end: 8,
-              child: FilledButton.tonalIcon(
-                onPressed: () => _preview(context),
-                icon: const Icon(Icons.fullscreen),
-                label: Text(
-                  photos.length == 1
-                      ? 'View photo'
-                      : 'View ${photos.length} photos',
+        ),
+      ],
+    ),
+  );
+}
+
+class _RoomGallery extends StatefulWidget {
+  const _RoomGallery({
+    required this.photos,
+    required this.initialIndex,
+    required this.roomName,
+  });
+
+  final List<String> photos;
+  final int initialIndex;
+  final String roomName;
+
+  @override
+  State<_RoomGallery> createState() => _RoomGalleryState();
+}
+
+class _RoomGalleryState extends State<_RoomGallery> {
+  late int _selected = widget.initialIndex;
+  late final PageController _pages = PageController(initialPage: _selected);
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _goTo(int index) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pages.jumpToPage(index);
+    } else {
+      _pages.animateToPage(
+        index,
+        duration: SafarMotion.transition,
+        curve: SafarMotion.enterCurve,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: Colors.black,
+    appBar: AppBar(
+      backgroundColor: Colors.black,
+      foregroundColor: Colors.white,
+      title: Text(
+        widget.roomName,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      actions: [
+        Padding(
+          padding: const EdgeInsetsDirectional.only(end: 16),
+          child: Text(
+            '${_selected + 1} / ${widget.photos.length}',
+            style: const TextStyle(color: Colors.white),
+          ),
+        ),
+      ],
+    ),
+    body: SafeArea(
+      top: false,
+      child: Column(
+        children: [
+          Expanded(
+            child: PageView.builder(
+              controller: _pages,
+              itemCount: widget.photos.length,
+              onPageChanged: (index) => setState(() => _selected = index),
+              itemBuilder: (context, index) => SizedBox.expand(
+                child: SafarPhoto(
+                  widget.photos[index],
+                  fit: BoxFit.contain,
+                  semanticLabel:
+                      'Room photo ${index + 1} of ${widget.photos.length}',
+                ),
+              ),
+            ),
+          ),
+          if (widget.photos.length > 1)
+            SizedBox(
+              height: 74,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                itemCount: widget.photos.length,
+                separatorBuilder: (context, index) => const SizedBox(width: 8),
+                itemBuilder: (context, index) => Semantics(
+                  selected: index == _selected,
+                  button: true,
+                  label: 'Show photo ${index + 1}',
+                  child: InkWell(
+                    onTap: () => _goTo(index),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      width: 70,
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: index == _selected
+                              ? Colors.white
+                              : Colors.white24,
+                          width: 2,
+                        ),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: SafarPhoto(widget.photos[index]),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -772,19 +1106,30 @@ class _RoomFact extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      constraints: const BoxConstraints(minHeight: 90),
-      padding: const EdgeInsets.all(10),
+      constraints: const BoxConstraints(minHeight: 96),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: theme.colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(SafarCorners.control),
+        border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 4,
         children: [
           Icon(icon, size: 18, color: theme.colorScheme.primary),
-          Text(label, style: theme.textTheme.labelMedium),
-          Text(value, style: theme.textTheme.titleSmall),
+          Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          Text(
+            value,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
         ],
       ),
     );

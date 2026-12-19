@@ -88,6 +88,14 @@ class _AddReceptionistState extends State<_AddReceptionist> {
             title: Text(widget.property.profile.name),
             subtitle: const Text('Receptionist'),
           ),
+          const Card.outlined(
+            child: Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(
+                'This saves a staff invitation. Staff sign-in remains unavailable until secure account provisioning is configured.',
+              ),
+            ),
+          ),
           for (final (label, controller, input) in [
             ('Full name', _name, TextInputType.name),
             ('Email', _email, TextInputType.emailAddress),
@@ -109,25 +117,35 @@ class _AddReceptionistState extends State<_AddReceptionist> {
               ),
             ),
           FilledButton(
-            onPressed: () {
+            onPressed: () async {
               if (!_form.currentState!.validate()) return;
-              if (widget.property.addReceptionist(
-                _name.text,
-                _email.text,
-                _phone.text,
-              )) {
-                Navigator.pop(context);
-              } else {
+              try {
+                if (await widget.property.addReceptionist(
+                  _name.text,
+                  _email.text,
+                  _phone.text,
+                )) {
+                  if (context.mounted) Navigator.pop(context);
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'This invitation could not be saved or the email is already listed.',
+                      ),
+                    ),
+                  );
+                }
+              } catch (_) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text(
-                      'Enter a valid email that is not already assigned to a staff account.',
+                      'Staff invitation could not be saved. Try again.',
                     ),
                   ),
                 );
               }
             },
-            child: const Text('Create Demo Account'),
+            child: const Text('Save Staff Invitation'),
           ),
         ],
       ),
@@ -169,10 +187,20 @@ class _StaffProfile extends StatelessWidget {
     );
     if (confirmed != true || !context.mounted) return;
     if (remove) {
-      property.removeReceptionist(staffId);
+      try {
+        await property.removeReceptionist(staffId);
+      } catch (_) {
+        if (context.mounted)
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Staff access could not be revoked. Try again.'),
+            ),
+          );
+        return;
+      }
       Navigator.pop(context);
     } else {
-      property.setReceptionistEnabled(staffId, false);
+      await property.setReceptionistEnabled(staffId, false);
     }
   }
 
@@ -262,7 +290,20 @@ class _StaffProfile extends StatelessWidget {
             OutlinedButton(
               onPressed: person.enabled
                   ? () => _confirm(context, person, remove: false)
-                  : () => property.setReceptionistEnabled(staffId, true),
+                  : () async {
+                      try {
+                        await property.setReceptionistEnabled(staffId, true);
+                      } catch (_) {
+                        if (context.mounted)
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Staff access could not be enabled. Try again.',
+                              ),
+                            ),
+                          );
+                      }
+                    },
               child: Text(
                 person.enabled ? 'Disable Account' : 'Enable Account',
               ),

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../bookings/booking_model.dart';
 import 'property_deal.dart';
 import 'owner_operations.dart';
+import 'guest_house_management_repository.dart';
+import 'guest_house_review_repository.dart';
 
 const ownerPropertyName = 'Hunza Valley Guest House';
 const _provider = 'Hunza Valley Hospitality';
@@ -118,11 +120,13 @@ class MaintenanceBlock {
     required this.expectedEnd,
     this.notes = '',
     this.completedAt,
+    this.cost = 0,
   });
   final String id, room, reason, notes;
   final int units;
   final DateTime start, expectedEnd;
   final DateTime? completedAt;
+  final int cost;
 
   DateTime get end => completedAt != null && completedAt!.isBefore(expectedEnd)
       ? completedAt!
@@ -134,6 +138,8 @@ class DemoProperty extends ChangeNotifier {
     required this.today,
     this.propertyId = id,
     bool seedReceptionists = false,
+    this.persistRoom,
+    this.persistProfile,
   }) : _maintenance = [
          if (propertyId == id)
            MaintenanceBlock(
@@ -203,7 +209,17 @@ class DemoProperty extends ChangeNotifier {
 
   final DateTime today;
   final String propertyId;
+  final Future<RoomType> Function(RoomType room)? persistRoom;
+  final Future<PropertyProfile> Function(
+    PropertyProfile profile,
+    String ownerName,
+    String ownerEmail,
+    int totalRooms,
+  )?
+  persistProfile;
   bool get isDemoProperty => propertyId == id;
+  GuestHouseManagementRepository? managementRepository;
+  GuestHouseReviewRepository? reviewRepository;
   final List<MaintenanceBlock> _maintenance;
   List<MaintenanceBlock> get maintenance => List.unmodifiable(_maintenance);
   final List<PropertyDeal> _campaigns;
@@ -223,7 +239,10 @@ class DemoProperty extends ChangeNotifier {
   String? get walkInBankQr => _walkInBankQr;
   String get walkInAccount => _walkInAccount;
 
-  void saveWalkInPaymentDetails(String account, String? qr) {
+  Future<void> saveWalkInPaymentDetails(String account, String? qr) async {
+    final repository = managementRepository;
+    if (repository != null)
+      qr = await repository.savePaymentDetails(account, qr);
     _walkInAccount = account.trim();
     _walkInBankQr = qr;
     notifyListeners();
@@ -234,23 +253,94 @@ class DemoProperty extends ChangeNotifier {
   bool alertsEnabled(OwnerAlertTopic topic) => !_mutedAlerts.contains(topic);
   bool isAlertRead(String key) => _readAlerts.contains(key);
 
-  void saveOwnerAccount(String name, String email) {
+  Future<void> saveOwnerAccount(String name, String email) async {
+    await managementRepository?.saveAccount(name, email);
     _ownerName = name.trim();
     _ownerEmail = email.trim();
     notifyListeners();
   }
 
-  void setAlertsEnabled(OwnerAlertTopic topic, bool enabled) {
-    if (enabled) {
-      _mutedAlerts.remove(topic);
-    } else {
-      _mutedAlerts.add(topic);
-    }
+  void restoreOwnerAccount(String name, String email) {
+    _ownerName = name.trim();
+    _ownerEmail = email.trim();
     notifyListeners();
   }
 
-  void readAlerts(Iterable<String> keys) {
-    _readAlerts.addAll(keys);
+  Future<void> setAlertsEnabled(OwnerAlertTopic topic, bool enabled) async {
+    final updated = {..._mutedAlerts};
+    if (enabled) {
+      updated.remove(topic);
+    } else {
+      updated.add(topic);
+    }
+    await managementRepository?.saveMutedAlerts(updated);
+    _mutedAlerts
+      ..clear()
+      ..addAll(updated);
+    notifyListeners();
+  }
+
+  void restoreManagement({
+    Iterable<MaintenanceBlock>? maintenance,
+    Iterable<PropertyDeal>? deals,
+    Iterable<Receptionist>? staff,
+    Iterable<OwnerEvent>? events,
+    Map<String, dynamic>? settings,
+  }) {
+    if (maintenance != null) {
+      _maintenance
+        ..clear()
+        ..addAll(maintenance);
+    }
+    if (deals != null) {
+      _campaigns
+        ..clear()
+        ..addAll(deals);
+    }
+    if (staff != null) {
+      _staff
+        ..clear()
+        ..addAll(staff);
+    }
+    if (events != null) {
+      _events
+        ..clear()
+        ..addAll(events);
+    }
+    if (settings != null) {
+      _ownerName = settings['ownerName'] as String? ?? _ownerName;
+      _ownerEmail = settings['ownerEmail'] as String? ?? _ownerEmail;
+      _walkInAccount = settings['walkInAccount'] as String? ?? '';
+      _walkInBankQr = (settings['walkInQr'] as String?)?.isEmpty == true
+          ? null
+          : settings['walkInQr'] as String?;
+      _mutedAlerts
+        ..clear()
+        ..addAll(
+          ((settings['mutedAlerts'] as List<dynamic>?) ?? const [])
+              .whereType<String>()
+              .map(
+                (name) => OwnerAlertTopic.values
+                    .where((item) => item.name == name)
+                    .firstOrNull,
+              )
+              .whereType<OwnerAlertTopic>(),
+        );
+      _readAlerts
+        ..clear()
+        ..addAll(
+          ((settings['readAlertIds'] as List<dynamic>?) ?? const [])
+              .whereType<String>(),
+        );
+    }
+    _scheduleDealRefresh();
+    notifyListeners();
+  }
+
+  Future<void> readAlerts(Iterable<String> keys) async {
+    final updated = {..._readAlerts, ...keys};
+    await managementRepository?.saveReadAlertIds(updated);
+    _readAlerts.addAll(updated);
     notifyListeners();
   }
 
@@ -258,14 +348,21 @@ class DemoProperty extends ChangeNotifier {
   List<Receptionist> get staff => List.unmodifiable(_staff);
   List<OwnerEvent> get events => List.unmodifiable(_events);
 
-  void _record(String label, {String? staffId}) => _events.add((
-    label: label,
-    actor: 'demo-owner',
-    date: DateTime.now(),
-    staffId: staffId,
-  ));
+  void _record(String label, {String? staffId}) {
+    _events.add((
+      label: label,
+      actor: 'owner',
+      date: DateTime.now(),
+      staffId: staffId,
+    ));
+    final persist = managementRepository?.recordActivity(
+      label,
+      staffId: staffId,
+    );
+    if (persist != null) unawaited(persist.catchError((Object _) {}));
+  }
 
-  bool addReceptionist(String name, String email, String phone) {
+  Future<bool> addReceptionist(String name, String email, String phone) async {
     name = name.trim();
     email = email.trim().toLowerCase();
     if (name.isEmpty ||
@@ -276,15 +373,21 @@ class DemoProperty extends ChangeNotifier {
       return false;
     }
     final staffId = 'receptionist-${++_staffSequence}';
-    _staff.add((
+    final person = (
       id: staffId,
       name: name,
       email: email,
       phone: phone.trim(),
       propertyId: propertyId,
       joined: DateTime.now(),
-      enabled: true,
-    ));
+      enabled: managementRepository == null,
+    );
+    try {
+      await managementRepository?.saveStaff(person);
+    } catch (_) {
+      return false;
+    }
+    _staff.add(person);
     _record('Staff account created · $name', staffId: staffId);
     notifyListeners();
     return true;
@@ -336,15 +439,22 @@ class DemoProperty extends ChangeNotifier {
       date: decision.$2!,
       staffId: staffId,
     ));
+    final persist = managementRepository?.recordActivity(
+      label,
+      actor: staffId,
+      staffId: staffId,
+    );
+    if (persist != null) unawaited(persist.catchError((Object _) {}));
     notifyListeners();
   }
 
-  void setReceptionistEnabled(String staffId, bool enabled) {
+  Future<void> setReceptionistEnabled(String staffId, bool enabled) async {
     final index = _staff.indexWhere(
       (person) => person.id == staffId && person.propertyId == propertyId,
     );
     if (index < 0 || _staff[index].enabled == enabled) return;
     final person = _staff[index];
+    await managementRepository?.setStaffEnabled(staffId, enabled);
     _staff[index] = (
       id: person.id,
       name: person.name,
@@ -361,12 +471,14 @@ class DemoProperty extends ChangeNotifier {
     notifyListeners();
   }
 
-  void removeReceptionist(String staffId) {
+  Future<void> removeReceptionist(String staffId) async {
     final index = _staff.indexWhere(
       (person) => person.id == staffId && person.propertyId == propertyId,
     );
     if (index < 0) return;
-    final person = _staff.removeAt(index);
+    final person = _staff[index];
+    await managementRepository?.removeStaff(staffId);
+    _staff.removeAt(index);
     _record('Staff account removed · ${person.name}', staffId: staffId);
     notifyListeners();
   }
@@ -401,7 +513,9 @@ class DemoProperty extends ChangeNotifier {
     super.dispose();
   }
 
-  void saveDeal(PropertyDeal deal) {
+  Future<void> saveDeal(PropertyDeal deal) async {
+    if (managementRepository != null)
+      deal = await managementRepository!.saveDeal(deal);
     final index = _campaigns.indexWhere((entry) => entry.id == deal.id);
     final wasEnded = _endedDealIds.remove(deal.id);
     if (deal.published &&
@@ -420,9 +534,10 @@ class DemoProperty extends ChangeNotifier {
   bool canEndDeal(PropertyDeal deal, DateTime now) =>
       deal.published && !isDealEnded(deal.id) && now.isBefore(deal.end);
 
-  bool endDeal(String id) {
+  Future<bool> endDeal(String id) async {
     for (final deal in _campaigns) {
       if (deal.id != id || !canEndDeal(deal, DateTime.now())) continue;
+      await managementRepository?.endDeal(id);
       _endedDealIds.add(id);
       _record('Deal ended · ${deal.title}');
       _scheduleDealRefresh();
@@ -540,6 +655,30 @@ class DemoProperty extends ChangeNotifier {
   Iterable<RoomType> get activeRooms => rooms.where((room) => room.active);
 
   int? _registeredRoomTotal;
+  double _rating = 0;
+  int _reviewCount = 0;
+  double get rating => isDemoProperty
+      ? DemoProperty.guestRatings.reduce((a, b) => a + b) /
+            DemoProperty.guestRatings.length
+      : _rating;
+  int get reviewCount =>
+      isDemoProperty ? DemoProperty.guestRatings.length : _reviewCount;
+
+  void restoreReviewAggregate(Iterable<GuestHouseReview> reviews) {
+    final visible = reviews
+        .where(
+          (review) =>
+              review.status == 'published' || review.status == 'reported',
+        )
+        .toList();
+    _reviewCount = visible.length;
+    _rating = visible.isEmpty
+        ? 0
+        : visible.fold<int>(0, (sum, review) => sum + review.stars) /
+              visible.length;
+    notifyListeners();
+  }
+
   int? get registeredRoomTotal => _registeredRoomTotal;
   Iterable<RoomType> get numberedRooms => rooms.where((room) => !room.isPooled);
 
@@ -549,16 +688,41 @@ class DemoProperty extends ChangeNotifier {
     notifyListeners();
   }
 
-  void saveRoom(RoomType value) {
+  void restoreProfile(PropertyProfile value, {int? totalRooms}) {
+    profile = value;
+    _registeredRoomTotal = totalRooms;
+    notifyListeners();
+  }
+
+  Future<void> saveRoom(RoomType value) async {
     final index = _rooms.indexWhere((room) => room.id == value.id);
+    late final RoomType saved;
     if (index < 0) {
-      _rooms.add(value.copyWith(id: 'room-${++_roomSequence}'));
+      saved = value.copyWith(id: 'room-${++_roomSequence}');
     } else {
       if (_rooms[index].rate != value.rate) {
         _record('Room price updated · ${value.name}');
       }
-      _rooms[index] = value;
+      saved = value;
     }
+    final persist = persistRoom;
+    final persisted = persist == null ? saved : await persist(saved);
+    if (index < 0) {
+      _rooms.add(persisted);
+    } else {
+      _rooms[index] = persisted;
+    }
+    notifyListeners();
+  }
+
+  void restoreRooms(Iterable<RoomType> rooms) {
+    final restored = rooms.toList();
+    _rooms
+      ..clear()
+      ..addAll(restored);
+    _roomSequence = restored
+        .map((room) => int.tryParse(room.id.replaceFirst('room-', '')) ?? 0)
+        .fold(0, (latest, current) => current > latest ? current : latest);
     notifyListeners();
   }
 
@@ -594,10 +758,10 @@ class DemoProperty extends ChangeNotifier {
         room.units;
   }
 
-  bool saveMaintenance(
+  Future<bool> saveMaintenance(
     MaintenanceBlock block,
     DemoBookingRepository repository,
-  ) {
+  ) async {
     final room = rooms.where((room) => room.id == block.room).firstOrNull;
     if (room == null ||
         block.units <= 0 ||
@@ -623,6 +787,11 @@ class DemoProperty extends ChangeNotifier {
         return false;
       }
     }
+    try {
+      await managementRepository?.saveMaintenance(block);
+    } catch (_) {
+      return false;
+    }
     final index = _maintenance.indexWhere((item) => item.id == block.id);
     if (index < 0) {
       _record('Maintenance created · ${room.name}');
@@ -634,9 +803,11 @@ class DemoProperty extends ChangeNotifier {
     return true;
   }
 
-  void completeMaintenance(MaintenanceBlock block) {
+  Future<void> completeMaintenance(MaintenanceBlock block) async {
     final index = _maintenance.indexWhere((item) => item.id == block.id);
     if (index < 0 || _maintenance[index].completedAt != null) return;
+    final completedAt = DateTime.now();
+    await managementRepository?.completeMaintenance(block, completedAt);
     _maintenance[index] = MaintenanceBlock(
       id: block.id,
       room: block.room,
@@ -645,7 +816,8 @@ class DemoProperty extends ChangeNotifier {
       start: block.start,
       expectedEnd: block.expectedEnd,
       notes: block.notes,
-      completedAt: DateTime.now(),
+      completedAt: completedAt,
+      cost: block.cost,
     );
     notifyListeners();
   }
@@ -980,6 +1152,8 @@ class OwnerDashboardData {
   final DemoProperty property;
   final List<DemoBooking> bookings;
   final DateTime now;
+  double get rating => property.rating;
+  int get reviewCount => property.reviewCount;
 
   bool _today(DateTime date) => DateUtils.isSameDay(now, date);
   bool _thisMonth(DateTime date) =>
@@ -1055,13 +1229,18 @@ class OwnerDashboardData {
       )
       .length;
   int get monthlyRevenue => bookings
-      .where((booking) => booking.paidAt != null && _thisMonth(booking.paidAt!))
+      .where(
+        (booking) =>
+            booking.remote &&
+            booking.paidAt != null &&
+            (booking.source == DemoBookingSource.walkIn ||
+                booking.paymentVerifiedBy != null) &&
+            _thisMonth(booking.paidAt!),
+      )
       .fold(0, (sum, booking) => sum + booking.total);
-  int get monthlyBookings =>
-      bookings.where((booking) => _thisMonth(booking.requestedAt)).length;
-  double get rating =>
-      DemoProperty.guestRatings.reduce((a, b) => a + b) /
-      DemoProperty.guestRatings.length;
+  int get monthlyBookings => bookings
+      .where((booking) => booking.remote && _thisMonth(booking.requestedAt))
+      .length;
   Iterable<PropertyDeal> get activeCampaigns => property.publishedDeals(now);
   int get expiringCampaigns => activeCampaigns
       .where((deal) => deal.end.difference(now) <= const Duration(days: 3))
@@ -1070,7 +1249,7 @@ class OwnerDashboardData {
   List<({String label, DateTime date, DemoBooking booking, IconData icon})>
   get activity {
     final events = [
-      for (final booking in bookings) ...[
+      for (final booking in bookings.where((booking) => booking.remote)) ...[
         (
           label: booking.source == DemoBookingSource.walkIn
               ? 'Walk-in registered'
@@ -1080,12 +1259,14 @@ class OwnerDashboardData {
           icon: Icons.event_note_outlined,
         ),
         if (booking.paidAt case final paid?)
-          (
-            label: 'Demo payment received',
-            date: paid,
-            booking: booking,
-            icon: Icons.payments_outlined,
-          ),
+          if (booking.source == DemoBookingSource.walkIn ||
+              booking.paymentVerifiedBy != null)
+            (
+              label: 'Payment verified',
+              date: paid,
+              booking: booking,
+              icon: Icons.payments_outlined,
+            ),
         if (booking.checkedInAt case final arrival?)
           (
             label: 'Guest checked in',

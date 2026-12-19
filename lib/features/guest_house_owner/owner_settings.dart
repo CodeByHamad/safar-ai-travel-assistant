@@ -1,3 +1,4 @@
+import '../../core/platform/safar_method_channel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -30,11 +31,56 @@ class _OwnerSettingsState extends State<OwnerSettings> {
   );
   late String? _bankQr = widget.property.walkInBankQr;
   bool _pickingQr = false;
+  bool _saving = false;
+
+  Future<void> _saveAccount() async {
+    if (!_form.currentState!.validate()) return;
+    try {
+      await widget.property.saveOwnerAccount(_name.text, _email.text);
+      if (!mounted) return;
+      FocusScope.of(context).unfocus();
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Account settings saved')));
+    } catch (_) {
+      _showSaveError();
+    }
+  }
+
+  Future<void> _savePayment() async {
+    setState(() => _saving = true);
+    try {
+      await widget.property.saveWalkInPaymentDetails(
+        _bankAccount.text,
+        _bankQr,
+      );
+      if (!mounted) return;
+      FocusScope.of(context).unfocus();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Walk-in payment details saved')),
+      );
+    } catch (_) {
+      _showSaveError();
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  void _showSaveError() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Settings could not be saved. Check your connection and try again.',
+        ),
+      ),
+    );
+  }
 
   Future<void> _pickBankQr() async {
     setState(() => _pickingQr = true);
     try {
-      final path = await const MethodChannel('safar/room_photos')
+      final path = await const SafarMethodChannel('safar/room_photos')
           .invokeMethod<String>('pickRoomPhoto');
       if (mounted && path != null) setState(() => _bankQr = path);
     } on PlatformException {
@@ -113,14 +159,7 @@ class _OwnerSettingsState extends State<OwnerSettings> {
                   ),
                   const SizedBox(height: 12),
                   FilledButton(
-                    onPressed: () {
-                      if (!_form.currentState!.validate()) return;
-                      widget.property.saveOwnerAccount(_name.text, _email.text);
-                      FocusScope.of(context).unfocus();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Account settings saved')),
-                      );
-                    },
+                    onPressed: _saveAccount,
                     child: const Text('Save Account'),
                   ),
                 ],
@@ -190,20 +229,7 @@ class _OwnerSettingsState extends State<OwnerSettings> {
                     child: const Text('Remove QR'),
                   ),
                 FilledButton(
-                  onPressed: _pickingQr
-                      ? null
-                      : () {
-                          widget.property.saveWalkInPaymentDetails(
-                            _bankAccount.text,
-                            _bankQr,
-                          );
-                          FocusScope.of(context).unfocus();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Walk-in payment details saved'),
-                            ),
-                          );
-                        },
+                  onPressed: _pickingQr || _saving ? null : _savePayment,
                   child: const Text('Save payment details'),
                 ),
               ],
@@ -226,8 +252,13 @@ class _OwnerSettingsState extends State<OwnerSettings> {
                   SwitchListTile(
                     title: Text(topic.label),
                     value: widget.property.alertsEnabled(topic),
-                    onChanged: (value) =>
-                        widget.property.setAlertsEnabled(topic, value),
+                    onChanged: (value) async {
+                      try {
+                        await widget.property.setAlertsEnabled(topic, value);
+                      } catch (_) {
+                        _showSaveError();
+                      }
+                    },
                   ),
               ],
             ),

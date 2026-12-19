@@ -571,6 +571,81 @@ class _OwnerBookingsState extends State<OwnerBookings> {
   }
 }
 
+class OwnerTodaySchedule extends StatelessWidget {
+  const OwnerTodaySchedule({
+    super.key,
+    required this.property,
+    required this.repository,
+    required this.arrivals,
+  });
+
+  final DemoProperty property;
+  final DemoBookingRepository repository;
+  final bool arrivals;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([property, repository]),
+    builder: (context, _) {
+      final today = DateUtils.dateOnly(DateTime.now());
+      final stays =
+          property.bookings(repository).where((booking) {
+            if (arrivals) {
+              return (booking.status == DemoBookingStatus.confirmed ||
+                      booking.status == DemoBookingStatus.ongoing) &&
+                  DateUtils.isSameDay(booking.dates.start, today);
+            }
+            return (booking.status == DemoBookingStatus.ongoing ||
+                    booking.status == DemoBookingStatus.completed) &&
+                DateUtils.isSameDay(booking.dates.end, today);
+          }).toList()..sort((a, b) {
+            final first = arrivals ? a.dates.start : a.dates.end;
+            final second = arrivals ? b.dates.start : b.dates.end;
+            return first.compareTo(second);
+          });
+      final title = arrivals ? 'Check-ins today' : 'Check-outs today';
+      return Scaffold(
+        appBar: AppBar(title: Text(title)),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            for (final booking in stays)
+              Card.outlined(
+                margin: const EdgeInsets.only(bottom: 9),
+                child: ListTile(
+                  leading: CircleAvatar(
+                    child: Icon(
+                      arrivals ? Icons.login_rounded : Icons.logout_rounded,
+                    ),
+                  ),
+                  title: Text(booking.details?.traveler ?? 'Guest'),
+                  subtitle: Text(
+                    '${booking.details?.option ?? 'Room'} · ${MaterialLocalizations.of(context).formatMediumDate(arrivals ? booking.dates.start : booking.dates.end)}\n${booking.assignedRoomNumbers.isEmpty ? 'Room assignment pending' : 'Room ${booking.assignedRoomNumbers.join(', ')}'}',
+                  ),
+                  isThreeLine: true,
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => openOwnerBookingDetails(
+                    context,
+                    booking,
+                    property,
+                    repository,
+                  ),
+                ),
+              ),
+            if (stays.isEmpty)
+              const Card.outlined(
+                child: Padding(
+                  padding: EdgeInsets.all(22),
+                  child: Center(child: Text('No stays scheduled for today.')),
+                ),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 class _BookingLabel extends StatelessWidget {
   const _BookingLabel({
     required this.icon,
@@ -703,7 +778,20 @@ class _OwnerBookingDetails extends StatelessWidget {
       ),
     );
     if (!context.mounted || confirmed != true) return;
-    final rejected = repository.rejectStay(booking, reason);
+    var rejected = false;
+    try {
+      rejected = await repository.rejectStayPersisted(booking, reason);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not save the rejection. Try again.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -713,6 +801,48 @@ class _OwnerBookingDetails extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _verifyPayment(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Verify payment received?'),
+        content: const Text(
+          'Confirm only after checking the guest house account or bank transfer outside the app. This will confirm the booking and record the payment as verified.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Verify & Confirm'),
+          ),
+        ],
+      ),
+    );
+    if (!context.mounted || confirmed != true) return;
+    try {
+      final saved = await repository.verifyStayPaymentPersisted(booking);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved ? 'Payment verified and booking confirmed.' : 'Could not verify payment. It may be expired or already updated.',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not save payment verification. Try again.'),
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -1019,7 +1149,9 @@ class _OwnerBookingDetails extends StatelessWidget {
             ),
           ],
         ),
-        bottomNavigationBar: booking.status != DemoBookingStatus.pending
+        bottomNavigationBar:
+            booking.status != DemoBookingStatus.pending &&
+                booking.status != DemoBookingStatus.awaitingPayment
             ? null
             : Material(
                 color: colors.surface,
@@ -1030,35 +1162,58 @@ class _OwnerBookingDetails extends StatelessWidget {
                     alignment: WrapAlignment.spaceBetween,
                     spacing: 8,
                     children: [
-                      OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: theme.colorScheme.error,
+                      if (booking.status == DemoBookingStatus.pending)
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: theme.colorScheme.error,
+                          ),
+                          onPressed: () => _reject(context),
+                          child: const Text('Reject Request'),
                         ),
-                        onPressed: () => _reject(context),
-                        child: const Text('Reject Request'),
-                      ),
-                      FilledButton(
-                        onPressed: () {
-                          final accepted = repository.acceptStay(
-                            booking,
-                            hasAvailability: () => property.canAccept(
-                              booking,
-                              repository,
-                              DateTime.now(),
-                            ),
-                          );
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                accepted
-                                    ? 'Request accepted. The room is held until the payment deadline.'
-                                    : 'This request cannot be accepted. Check the dates and room availability.',
+                      if (booking.status == DemoBookingStatus.awaitingPayment)
+                        FilledButton.icon(
+                          icon: const Icon(Icons.verified_outlined),
+                          onPressed: () => _verifyPayment(context),
+                          label: const Text('Verify Payment & Confirm'),
+                        ),
+                      if (booking.status == DemoBookingStatus.pending)
+                        FilledButton(
+                          onPressed: () async {
+                            var accepted = false;
+                            try {
+                              accepted = await repository.acceptStayPersisted(
+                                booking,
+                                hasAvailability: () => property.canAccept(
+                                  booking,
+                                  repository,
+                                  DateTime.now(),
+                                ),
+                              );
+                            } catch (_) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text(
+                                      'Could not save approval. Check your connection and try again.',
+                                    ),
+                                  ),
+                                );
+                              }
+                              return;
+                            }
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  accepted
+                                      ? 'Request accepted. The room is held until the payment deadline.'
+                                      : 'This request cannot be accepted. Check the dates and room availability.',
+                                ),
                               ),
-                            ),
-                          );
-                        },
-                        child: const Text('Accept Request'),
-                      ),
+                            );
+                          },
+                          child: const Text('Accept Request'),
+                        ),
                     ],
                   ),
                 ),

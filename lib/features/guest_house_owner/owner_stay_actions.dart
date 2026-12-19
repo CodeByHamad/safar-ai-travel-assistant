@@ -82,28 +82,41 @@ class OwnerStayActions extends StatelessWidget {
     final otherBookings = property
         .bookings(repository)
         .where((item) => !identical(item, booking));
-    final slip = repository.extendStay(
-      booking,
-      nights: extra,
-      expectedCheckout: checkout,
-      hasAvailability: (period) =>
-          property.ownsBooking(booking) &&
-          room != null &&
-          property.roomNumbersAvailable(
-            room,
-            property.roomNumbersFor(booking),
-            otherBookings,
-            period,
-            DateTime.now(),
-          ) &&
-          property.availableForStay(
-                room,
-                otherBookings,
-                period,
-                DateTime.now(),
-              ) >=
-              booking.details!.inventoryUnits,
-    );
+    StayExtension? slip;
+    try {
+      slip = await repository.extendStayPersisted(
+        booking,
+        nights: extra,
+        expectedCheckout: checkout,
+        hasAvailability: (period) =>
+            property.ownsBooking(booking) &&
+            room != null &&
+            property.roomNumbersAvailable(
+              room,
+              property.roomNumbersFor(booking),
+              otherBookings,
+              period,
+              DateTime.now(),
+            ) &&
+            property.availableForStay(
+                  room,
+                  otherBookings,
+                  period,
+                  DateTime.now(),
+                ) >=
+                booking.details!.inventoryUnits,
+      );
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not save the extension. Try again.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!context.mounted) return;
     if (slip != null) {
       showStayExtensionSlip(context, booking, slip);
     } else {
@@ -184,19 +197,32 @@ class OwnerStayActions extends StatelessWidget {
     );
     if (!context.mounted || confirmed != true) return;
     final now = DateTime.now();
-    final changed = checkout
-        ? repository.checkOut(
-            booking,
-            belongsToProperty: property.ownsBooking,
-            charges: int.tryParse(charge) ?? 0,
-            at: now,
-          )
-        : repository.checkIn(
-            booking,
-            belongsToProperty: property.ownsBooking,
-            hasCapacity: () => property.canCheckIn(booking, repository, now),
-            at: now,
-          );
+    var changed = false;
+    try {
+      changed = checkout
+          ? await repository.checkOutPersisted(
+              booking,
+              belongsToProperty: property.ownsBooking,
+              charges: int.tryParse(charge) ?? 0,
+              at: now,
+            )
+          : await repository.checkInPersisted(
+              booking,
+              belongsToProperty: property.ownsBooking,
+              hasCapacity: () => property.canCheckIn(booking, repository, now),
+              at: now,
+            );
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not save the stay update. Try again.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(

@@ -58,6 +58,8 @@ class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
   _OwnerTab _tab = _OwnerTab.dashboard;
   int _bookingView = 0;
   bool _showOverdueBookings = false;
+  int _roomsView = 0;
+  String? _roomAvailability;
 
   void _open(Widget screen) => Navigator.push<void>(
     context,
@@ -128,8 +130,37 @@ class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
           _showOverdueBookings = action == OwnerDashboardAction.overdue;
           _tab = _OwnerTab.bookings;
         });
+      case OwnerDashboardAction.checkIns:
+        _open(
+          OwnerTodaySchedule(
+            property: widget.property,
+            repository: widget.repository,
+            arrivals: true,
+          ),
+        );
+      case OwnerDashboardAction.checkOuts:
+        _open(
+          OwnerTodaySchedule(
+            property: widget.property,
+            repository: widget.repository,
+            arrivals: false,
+          ),
+        );
       case OwnerDashboardAction.rooms:
-        setState(() => _tab = _OwnerTab.rooms);
+      case OwnerDashboardAction.availableRooms:
+        setState(() {
+          _roomAvailability = action == OwnerDashboardAction.availableRooms
+              ? 'Available'
+              : null;
+          _roomsView++;
+          _tab = _OwnerTab.rooms;
+        });
+      case OwnerDashboardAction.maintenance:
+        setState(() {
+          _roomAvailability = 'Maintenance';
+          _roomsView++;
+          _tab = _OwnerTab.rooms;
+        });
       case OwnerDashboardAction.deals:
         setState(() => _tab = _OwnerTab.deals);
       case OwnerDashboardAction.activeCampaigns:
@@ -268,8 +299,10 @@ class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
                 widget.repository,
               ]),
               builder: (context, child) => OwnerRooms(
+                key: ValueKey(_roomsView),
                 property: widget.property,
                 repository: widget.repository,
+                initialAvailability: _roomAvailability,
               ),
             ),
             OwnerBookings(

@@ -20,7 +20,15 @@ class OwnerBusinessStats {
     this.range,
     this.now,
   ) {
-    final records = property.bookings(repository).toList();
+    final records = property
+        .bookings(repository)
+        .where((booking) => booking.remote)
+        .toList();
+    bool isVerifiedPayment(DemoBooking booking) =>
+        booking.remote &&
+        booking.paidAt != null &&
+        (booking.source == DemoBookingSource.walkIn ||
+            booking.paymentVerifiedBy != null);
     final cohort = records
         .where((booking) => includes(booking.requestedAt))
         .toList();
@@ -33,7 +41,9 @@ class OwnerBusinessStats {
         .length;
     pending = _sum(
       cohort.where(
-        (booking) => booking.status == DemoBookingStatus.awaitingPayment,
+        (booking) =>
+            booking.status == DemoBookingStatus.pending ||
+            booking.status == DemoBookingStatus.awaitingPayment,
       ),
     );
     confirmed = _sum(
@@ -46,9 +56,10 @@ class OwnerBusinessStats {
     );
     completed = _sum(
       records.where(
-        (booking) => includes(booking.checkedOutAt) && booking.paidAt != null,
+        (booking) =>
+            includes(booking.checkedOutAt) && isVerifiedPayment(booking),
       ),
-      value: (booking) => booking.total + booking.checkoutCharges,
+      value: (booking) => booking.total,
     );
     averageValue = cohort.isEmpty ? 0 : _sum(cohort) / cohort.length;
     averageNights = cohort.isEmpty
@@ -74,8 +85,9 @@ class OwnerBusinessStats {
               cohort.length;
 
     int received(DemoBooking booking, bool Function(DateTime?) inPeriod) =>
-        (inPeriod(booking.paidAt) ? booking.total : 0) +
-        (inPeriod(booking.checkedOutAt) ? booking.checkoutCharges : 0);
+        isVerifiedPayment(booking) && inPeriod(booking.paidAt)
+        ? booking.total
+        : 0;
     revenue = _sum(records, value: (booking) => received(booking, includes));
 
     for (final booking in records) {

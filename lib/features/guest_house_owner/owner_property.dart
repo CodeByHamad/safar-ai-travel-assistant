@@ -1,3 +1,6 @@
+import '../../core/platform/safar_method_channel.dart';
+import '../traveler/public_provider_repository.dart';
+
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -8,21 +11,37 @@ import '../../core/widgets/safar_photo.dart';
 import 'owner_demo_data.dart';
 import 'owner_rooms.dart';
 
-Future<DemoProperty?> openGuestHouseRegistration(BuildContext context) async {
+Future<GuestHouseRegistration?> openGuestHouseRegistration(
+  BuildContext context,
+) async {
   final now = DateTime.now();
   final draft = DemoProperty(
     today: DateUtils.dateOnly(now),
     propertyId: 'guest-house-${now.microsecondsSinceEpoch}',
   );
-  final registered = await Navigator.push<bool>(
+  final registered = await Navigator.push<GuestHouseRegistration>(
     context,
     MaterialPageRoute(
       builder: (context) => _EditProperty(property: draft, registering: true),
     ),
   );
-  if (registered == true) return draft;
+  if (registered != null) return registered;
   draft.dispose();
   return null;
+}
+
+class GuestHouseRegistration {
+  const GuestHouseRegistration({
+    required this.property,
+    required this.ownerName,
+    required this.ownerEmail,
+    required this.password,
+  });
+
+  final DemoProperty property;
+  final String ownerName;
+  final String ownerEmail;
+  final String password;
 }
 
 Future<void> openOwnerProperty(BuildContext context, DemoProperty property) =>
@@ -47,6 +66,7 @@ class _PropertyScreen extends StatelessWidget {
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            const ProviderContactPublicationCard(),
             ClipRRect(
               borderRadius: BorderRadius.circular(16),
               child: SafarPhoto(profile.cover, height: 155, fit: BoxFit.cover),
@@ -247,7 +267,7 @@ class _EditPropertyState extends State<_EditProperty> {
   Future<void> _pickCover() async {
     setState(() => _pickingCover = true);
     try {
-      final cover = await const MethodChannel('safar/room_photos')
+      final cover = await const SafarMethodChannel('safar/room_photos')
           .invokeMethod<String>('pickRoomPhoto');
       if (mounted && cover != null) setState(() => _cover = cover);
     } on PlatformException catch (error) {
@@ -297,10 +317,21 @@ class _EditPropertyState extends State<_EditProperty> {
         _ownerName.text.trim(),
         _ownerEmail.text.trim(),
       );
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) {
+        Navigator.pop(
+          context,
+          GuestHouseRegistration(
+            property: widget.property,
+            ownerName: _ownerName.text.trim(),
+            ownerEmail: _ownerEmail.text.trim(),
+            password: _password.text,
+          ),
+        );
+      }
       return;
     }
-    widget.property.saveProfile((
+    final totalRooms = int.parse(_roomTotal.text.trim());
+    final profile = (
       name: values[0],
       description: values[1],
       address: values[2],
@@ -309,7 +340,28 @@ class _EditPropertyState extends State<_EditProperty> {
       amenities: values[5],
       policies: values[6],
       cover: cover,
-    ), totalRooms: int.parse(_roomTotal.text.trim()));
+    );
+    try {
+      final persist = widget.property.persistProfile;
+      if (persist != null) {
+        final saved = await persist(
+          profile,
+          widget.property.ownerName,
+          widget.property.ownerEmail,
+          totalRooms,
+        );
+        widget.property.saveProfile(saved, totalRooms: totalRooms);
+      } else {
+        widget.property.saveProfile(profile, totalRooms: totalRooms);
+      }
+    } catch (_) {
+      if (mounted) {
+        _message(
+          'Property profile could not be saved. Check your connection and retry.',
+        );
+      }
+      return;
+    }
     if (firstSetup) {
       Navigator.pushReplacement<void, void>(
         context,

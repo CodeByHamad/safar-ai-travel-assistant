@@ -9,8 +9,12 @@ import 'property_deal.dart';
 
 enum OwnerDashboardAction {
   bookings,
+  checkIns,
+  checkOuts,
   overdue,
   rooms,
+  availableRooms,
+  maintenance,
   deals,
   activeCampaigns,
   addRoom,
@@ -76,9 +80,142 @@ class OwnerDashboard extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
       children: [
+        Text('Hello! ${data.property.ownerName}', style: type.headlineSmall),
+        Text(
+          'Manage your rooms, reservations and guest services.',
+          style: type.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+        ),
+        const SizedBox(height: 16),
         _property(context),
+        const SizedBox(height: 18),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text('Quick actions', style: type.titleLarge),
+        ),
+        const SizedBox(height: 8),
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          childAspectRatio: 2.1,
+          children: [
+            for (final (count, label, icon, tint, onTap) in [
+              (
+                data.arrivals.length,
+                'Check-ins\nToday',
+                Icons.login,
+                status.success,
+                () => onAction(OwnerDashboardAction.checkIns),
+              ),
+              (
+                data.departures.length,
+                'Check-outs\nToday',
+                Icons.logout,
+                colors.error,
+                () => onAction(OwnerDashboardAction.checkOuts),
+              ),
+              (
+                data.availableUnits,
+                'Rooms\nAvailable Now',
+                Icons.bed_outlined,
+                status.success,
+                () => onAction(OwnerDashboardAction.availableRooms),
+              ),
+              (
+                data.overdue.length,
+                'Overdue\nStays',
+                Icons.schedule,
+                colors.error,
+                () => onAction(OwnerDashboardAction.overdue),
+              ),
+              (
+                data.activeCampaigns.length,
+                'Active Deals',
+                Icons.local_offer_outlined,
+                colors.primary,
+                () => onAction(OwnerDashboardAction.activeCampaigns),
+              ),
+              (
+                data.pending.length,
+                'Pending\nRequests',
+                Icons.pending_actions,
+                status.warning,
+                () => onAction(OwnerDashboardAction.bookings),
+              ),
+            ])
+              Card.outlined(
+                margin: EdgeInsets.zero,
+                color: icon == Icons.schedule
+                    ? Color.alphaBlend(
+                        tint.withValues(alpha: .06),
+                        colors.surface,
+                      )
+                    : colors.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(SafarCorners.control),
+                  side: BorderSide(color: colors.outlineVariant),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onTap,
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: tint.withValues(alpha: .12),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Icon(icon, color: tint, size: 21),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                count.toString(),
+                                style: type.titleLarge?.copyWith(
+                                  color: icon == Icons.schedule
+                                      ? tint
+                                      : colors.onSurface,
+                                  height: 1.1,
+                                ),
+                              ),
+                              Text(label, style: type.bodySmall),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => onAction(OwnerDashboardAction.scan),
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: const Text('Scan Booking QR'),
+            ),
+            FilledButton.icon(
+              onPressed: () => onAction(OwnerDashboardAction.walkIn),
+              icon: const Icon(Icons.person_add_alt_1_outlined),
+              label: const Text('Register Walk-in'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
         if (priorities.isNotEmpty) ...[
-          const SizedBox(height: 20),
           Text('Needs attention', style: type.titleLarge),
           const SizedBox(height: 8),
           Card.outlined(
@@ -105,116 +242,8 @@ class OwnerDashboard extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 18),
         ],
-        const SizedBox(height: 18),
-        LayoutBuilder(
-          builder: (context, constraints) => Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final (count, label, icon, tint, onTap) in [
-                (
-                  data.arrivals.length,
-                  'Check-ins\nToday',
-                  Icons.login,
-                  status.success,
-                  () => _showStays(context, 'Check-ins today', data.arrivals),
-                ),
-                (
-                  data.departures.length,
-                  'Check-outs\nToday',
-                  Icons.logout,
-                  colors.error,
-                  () =>
-                      _showStays(context, 'Check-outs today', data.departures),
-                ),
-                (
-                  data.availableUnits,
-                  'Rooms\nAvailable Now',
-                  Icons.bed_outlined,
-                  status.success,
-                  () => onAction(OwnerDashboardAction.rooms),
-                ),
-                (
-                  data.overdue.length,
-                  'Overdue\nStays',
-                  Icons.schedule,
-                  colors.error,
-                  () => onAction(OwnerDashboardAction.overdue),
-                ),
-                (
-                  null,
-                  'Booking QR\nScanner',
-                  Icons.qr_code_scanner,
-                  colors.primary,
-                  () => onAction(OwnerDashboardAction.scan),
-                ),
-                (
-                  data.pending.length,
-                  'Pending\nRequests',
-                  Icons.pending_actions,
-                  status.warning,
-                  () => onAction(OwnerDashboardAction.bookings),
-                ),
-              ])
-                SizedBox(
-                  width: (constraints.maxWidth - 8) / 2,
-                  child: Card.outlined(
-                    margin: EdgeInsets.zero,
-                    color: icon == Icons.schedule
-                        ? Color.alphaBlend(
-                            tint.withValues(alpha: .06),
-                            colors.surface,
-                          )
-                        : colors.surface,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(SafarCorners.control),
-                      side: BorderSide(color: colors.outlineVariant),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: onTap,
-                      child: Padding(
-                        padding: const EdgeInsets.all(10),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: tint.withValues(alpha: .12),
-                                borderRadius: BorderRadius.circular(9),
-                              ),
-                              child: Icon(icon, color: tint, size: 21),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    count?.toString() ?? 'Scan',
-                                    style: type.titleLarge?.copyWith(
-                                      color: icon == Icons.schedule
-                                          ? tint
-                                          : colors.onSurface,
-                                      height: 1.1,
-                                    ),
-                                  ),
-                                  Text(label, style: type.bodySmall),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 18),
         _panel(context, [
           Row(
             children: [
@@ -370,7 +399,7 @@ class OwnerDashboard extends StatelessWidget {
             style: type.headlineSmall?.copyWith(color: colors.primary),
           ),
           Text(
-            'Demo revenue · ${data.monthlyBookings} bookings',
+            'Owner-verified payments · ${data.monthlyBookings} bookings',
             style: type.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
           ),
           const SizedBox(height: 8),
@@ -384,35 +413,48 @@ class OwnerDashboard extends StatelessWidget {
           ),
         ], color: colors.surfaceContainerLow),
         const SizedBox(height: 18),
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            OutlinedButton.icon(
-              onPressed: () => onAction(OwnerDashboardAction.addRoom),
-              icon: const Icon(Icons.add),
-              label: const Text('Add Room'),
+        Card.outlined(
+          margin: EdgeInsets.zero,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => onAction(OwnerDashboardAction.maintenance),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: status.warning.withValues(alpha: .13),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: Icon(Icons.build_outlined, color: status.warning),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Maintenance', style: type.titleMedium),
+                        const SizedBox(height: 2),
+                        Text(
+                          data.maintenanceUnits == 0
+                              ? 'No rooms currently under maintenance'
+                              : '${data.maintenanceUnits} ${data.maintenanceUnits == 1 ? 'room' : 'rooms'} currently under maintenance',
+                          style: type.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.chevron_right_rounded),
+                ],
+              ),
             ),
-            OutlinedButton.icon(
-              onPressed: () => onAction(OwnerDashboardAction.deals),
-              icon: const Icon(Icons.sell_outlined),
-              label: const Text('Create Deal'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => onAction(OwnerDashboardAction.walkIn),
-              icon: const Icon(Icons.person_add_alt_1_outlined),
-              label: const Text('Register Walk-in'),
-            ),
-          ],
-        ),
-        if (data.maintenanceUnits > 0)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Icon(Icons.build_outlined, color: status.warning),
-            title: Text('${data.maintenanceUnits} rooms under maintenance'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => onAction(OwnerDashboardAction.rooms),
           ),
+        ),
         const SizedBox(height: 14),
         _panel(context, [
           Row(
@@ -659,10 +701,10 @@ class OwnerDashboard extends StatelessWidget {
                             ? 'Verified demo property'
                             : 'Verification pending',
                       ),
-                      if (data.property.isDemoProperty)
+                      if (data.property.isDemoProperty || data.reviewCount > 0)
                         _propertyLabel(
                           Icons.star_rounded,
-                          '${data.rating.toStringAsFixed(1)} (${DemoProperty.guestRatings.length} ratings)',
+                          '${data.rating.toStringAsFixed(1)} (${data.reviewCount} reviews)',
                         ),
                     ],
                   ),

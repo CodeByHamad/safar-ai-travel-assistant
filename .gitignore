@@ -46,3 +46,15 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local generated build cache relocated from a full system drive.
+/.build-cache/
+
+# Local deployment state and generated Android output.
+/.wrangler/
+/android/build/
+**/node_modules/
+.env
+.env.local
+*.jks
+*.keystore

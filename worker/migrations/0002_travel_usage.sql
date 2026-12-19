@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS travel_usage (
+  scope TEXT PRIMARY KEY,
+  count INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL
+);

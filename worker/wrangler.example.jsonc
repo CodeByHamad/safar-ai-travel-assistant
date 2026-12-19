@@ -1,0 +1,18 @@
+{
+  "name": "safar-imagekit-auth",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-12-17",
+  "vars": {
+    "FIREBASE_PROJECT_ID": "safar-travel-assistant",
+    "IMAGEKIT_URL_ENDPOINT": "https://ik.imagekit.io/safarapp2026",
+    "IMAGEKIT_PUBLIC_KEY": "replace-with-imagekit-public-key",
+    "ALLOWED_ORIGINS": "https://codebyhamad.github.io,http://localhost:7357,http://127.0.0.1:7357"
+  },
+  "ai": {"binding": "AI"},
+  "d1_databases": [{
+    "binding": "MEDIA_DB",
+    "database_name": "safar-media",
+    "database_id": "00000000-0000-0000-0000-000000000000",
+    "migrations_dir": "migrations"
+  }]
+}

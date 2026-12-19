@@ -1,3 +1,10 @@
+import 'safar_guide.dart';
+import 'provider_reviews.dart';
+import 'provider_banner_carousel.dart';
+import 'agency_directory_repository.dart';
+
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/safar_theme.dart';
@@ -9,6 +16,8 @@ import '../guest_house_owner/owner_demo_data.dart';
 import '../guest_house_owner/property_deal.dart';
 import 'traveler_tabs.dart';
 import 'service_details.dart';
+import 'rental_directory_repository.dart';
+import 'traveler_offer_repository.dart';
 
 enum ServiceType {
   all('All', Icons.grid_view_rounded),
@@ -58,6 +67,9 @@ typedef Listing = ({
   String image,
   ServiceType type,
   RoomType? room,
+  DemoProperty? property,
+  RentalVehicle? rental,
+  AgencyTourListing? tour,
 });
 
 const List<Listing> demoListings = [
@@ -66,30 +78,39 @@ const List<Listing> demoListings = [
     location: 'Hunza',
     price: 'Rs. 6,500 / night',
     unitPrice: 6500,
-    demoRating: 4.8,
+    demoRating: 0.0,
     image: 'guest_house',
     type: ServiceType.stays,
     room: null,
+    property: null,
+    rental: null,
+    tour: null,
   ),
   (
     name: 'Toyota Corolla (Self-Drive)',
     location: 'Gilgit',
     price: 'Rs. 9,000 / day',
     unitPrice: 9000,
-    demoRating: 4.7,
+    demoRating: 0.0,
     image: 'car',
     type: ServiceType.cars,
     room: null,
+    property: null,
+    rental: null,
+    tour: null,
   ),
   (
     name: 'Hunza Explorer Package',
     location: 'Hunza',
     price: 'Rs. 48,000 / person',
     unitPrice: 48000,
-    demoRating: 4.9,
+    demoRating: 0.0,
     image: 'package',
     type: ServiceType.packages,
     room: null,
+    property: null,
+    rental: null,
+    tour: null,
   ),
 ];
 
@@ -101,8 +122,13 @@ class TravelerHome extends StatefulWidget {
     required this.onSignOut,
     required this.bookingRepository,
     required this.property,
+    this.onStayBookingCreated,
+    this.onBookingStatusChanged,
+    this.guestHouses = const [],
     required this.onSwitchToOwner,
     this.initialName = '',
+    this.onPersistSave,
+    this.liveCatalog = false,
   });
 
   final ThemeMode appearance;
@@ -110,17 +136,82 @@ class TravelerHome extends StatefulWidget {
   final VoidCallback onSignOut;
   final DemoBookingRepository bookingRepository;
   final DemoProperty property;
+  final Future<void> Function(DemoBooking booking)? onStayBookingCreated;
+  final Future<void> Function(DemoBooking, DemoBookingStatus)?
+  onBookingStatusChanged;
+  final List<DemoProperty> guestHouses;
   final VoidCallback onSwitchToOwner;
   final String initialName;
+  final Future<void> Function(String)? onPersistSave;
+  final bool liveCatalog;
 
   @override
   State<TravelerHome> createState() => _TravelerHomeState();
 }
 
 class _TravelerHomeState extends State<TravelerHome> {
+  late Stream<List<TravelerOffer>> _stayOffers = TravelerOfferRepository()
+      .watch(rental: false);
+  late Stream<List<TravelerOffer>> _rentalOffers = TravelerOfferRepository()
+      .watch(rental: true);
+  List<TravelerOffer> _liveOffers = [];
+  List<TravelerOffer> _agencyOffers = [];
+  StreamSubscription<List<TravelerOffer>>? _agencyOfferSubscription;
+  late final Timer _offerClock = Timer.periodic(const Duration(minutes: 1), (
+    _,
+  ) {
+    if (mounted) setState(() {});
+  });
+
+  @override
+  void initState() {
+    super.initState();
+    _offerClock;
+    if (widget.liveCatalog) {
+      _agencyOfferSubscription = TravelerOfferRepository()
+          .watch(rental: false, agency: true)
+          .listen(
+            (items) {
+              if (mounted) setState(() => _agencyOffers = items);
+            },
+            onError: (Object e) {
+              if (mounted) setState(() => _tourError = e.toString());
+            },
+          );
+      _tourSubscription = AgencyDirectoryRepository().watchListed().listen(
+        (items) {
+          if (mounted)
+            setState(() {
+              _tours = items;
+              _tourError = null;
+            });
+        },
+        onError: (Object error) {
+          if (mounted) setState(() => _tourError = error.toString());
+        },
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _serviceSearch.dispose();
+    _offerClock.cancel();
+    _tourSubscription?.cancel();
+    _agencyOfferSubscription?.cancel();
+    super.dispose();
+  }
+
+  late Stream<List<RentalVehicle>> _rentalCatalog = RentalDirectoryRepository()
+      .watchListed();
+  List<RentalVehicle> _vehicles = [];
+  List<AgencyTourListing> _tours = [];
+  StreamSubscription<List<AgencyTourListing>>? _tourSubscription;
+  String? _tourError;
   ServiceType _category = ServiceType.all;
   int _tab = 0;
   String _query = '';
+  final _serviceSearch = TextEditingController();
   final Set<String> _favorites = {};
   final Map<String, ServiceFeedback> _feedback = {};
   DemoBookingRepository get _bookingRepository => widget.bookingRepository;
@@ -131,63 +222,82 @@ class _TravelerHomeState extends State<TravelerHome> {
 
   void _selectTab(int tab) => setState(() => _tab = tab);
 
-  Future<void> _requestBooking(Listing listing, {RentalVehicle? rental}) async {
+  Future<BookingExit?> _requestBooking(
+    Listing listing, {
+    RentalVehicle? rental,
+    RoomType? room,
+  }) async {
+    final property = listing.property ?? widget.property;
+    final selectedRoom = room ?? listing.room;
     final (kind, provider, promotion, policy) = switch (listing.type) {
       ServiceType.stays => (
         ReservationKind.stay,
-        'Hunza Valley Hospitality',
+        (listing.property ?? widget.property).profile.name,
         0,
-        widget.property.profile.policies,
+        property.profile.policies,
       ),
       ServiceType.cars => (
         ReservationKind.car,
-        rentalCompany,
-        15,
-        'Demo cancellation: free up to 24 hours before pickup.',
+        rental?.companyName ?? listing.rental?.companyName ?? rentalCompany,
+        widget.liveCatalog ? 0 : 15,
+        widget.liveCatalog
+            ? ''
+            : 'Demo cancellation: free up to 24 hours before pickup.',
       ),
       _ => (
         ReservationKind.tour,
-        'Hunza Trails Travel',
-        10,
-        'Demo cancellation: free up to 7 days before departure.',
+        listing.tour?.agencyName ?? 'Hunza Trails Travel',
+        widget.liveCatalog ? 0 : 10,
+        widget.liveCatalog
+            ? ''
+            : 'Demo cancellation: free up to 7 days before departure.',
       ),
     };
     final result = await Navigator.of(context).push<BookingExit>(
       MaterialPageRoute(
         builder: (context) => ReservationFlow(
+          tour: listing.tour,
+          tourOffers: _agencyOffers,
           service: (
             kind: kind,
-            name: rental?.name ?? listing.name,
+            name: rental?.name ?? selectedRoom?.name ?? listing.name,
             provider: provider,
             location: listing.location,
-            image: rental?.image ?? listing.image,
-            rate: rental?.dailyRate ?? listing.unitPrice,
+            image: rental?.image ?? selectedRoom?.image ?? listing.image,
+            rate: rental?.dailyRate ?? selectedRoom?.rate ?? listing.unitPrice,
             promotionPercent: promotion,
             policy: policy,
           ),
           repository: _bookingRepository,
           traveler: _name,
           rental: rental,
-          property: kind == ReservationKind.stay ? widget.property : null,
-          roomId: listing.room?.id,
+          property: kind == ReservationKind.stay ? property : null,
+          roomId: selectedRoom?.id,
+          onStayBookingCreated: widget.onStayBookingCreated,
+          onViewBooking: (reference) {
+            if (!mounted) return;
+            setState(() => _bookingFocus = reference);
+          },
         ),
       ),
     );
-    if (!mounted) return;
-    setState(() {
-      if (result == BookingExit.bookings) _tab = 3;
-      if (result == BookingExit.home) {
-        _tab = 0;
-        _category = ServiceType.all;
-      }
-    });
+    if (mounted) {
+      setState(() {
+        if (result == BookingExit.bookings) _tab = 3;
+        if (result == BookingExit.home) {
+          _tab = 0;
+          _category = ServiceType.all;
+        }
+      });
+    }
+    return result;
   }
 
-  Listing _stayListing({RoomType? room}) {
-    final profile = widget.property.profile;
+  Listing _stayListing({required DemoProperty property, RoomType? room}) {
+    final profile = property.profile;
     final rate =
         room?.rate ??
-        widget.property.activeRooms
+        property.activeRooms
             .map((room) => room.rate)
             .reduce((a, b) => a < b ? a : b);
     final price = rate.toString().replaceAllMapped(
@@ -199,32 +309,74 @@ class _TravelerHomeState extends State<TravelerHome> {
       location: profile.address,
       price: 'Rs. $price / night',
       unitPrice: rate,
-      demoRating: 4.8,
+      demoRating: property.reviewCount > 0 ? property.rating : 0,
       image: room?.image ?? profile.cover,
       type: ServiceType.stays,
       room: room,
+      property: property,
+      rental: null,
+      tour: null,
     );
   }
 
-  Iterable<Listing> get _results =>
-      [
-        for (final room in widget.property.activeRooms.toList().reversed)
-          if (room.advertisementPhoto != null) _stayListing(room: room),
-        if (widget.property.activeRooms.isNotEmpty) _stayListing(),
-        ...demoListings.where((listing) => listing.type != ServiceType.stays),
-      ].where(
-        (listing) =>
-            (_category == ServiceType.all || listing.type == _category) &&
-            (_tab == 0 ||
-                '${listing.name} ${listing.location}'.toLowerCase().contains(
-                  _query.trim().toLowerCase(),
-                )),
-      );
+  Iterable<Listing> get _catalog => [
+    for (final tour in _tours)
+      (
+        name: tour.package.title,
+        location: tour.package.destination,
+        price: 'Rs. ${tour.package.price} / person',
+        unitPrice: tour.package.price,
+        demoRating: 0.0,
+        image: tour.package.image,
+        type: ServiceType.packages,
+        room: null,
+        property: null,
+        rental: null,
+        tour: tour,
+      ),
+    for (final property
+        in !widget.liveCatalog && widget.guestHouses.isEmpty
+            ? [widget.property]
+            : widget.guestHouses)
+      for (final room in property.activeRooms.toList().reversed)
+        if (room.advertisementPhoto != null)
+          _stayListing(property: property, room: room),
+    for (final property
+        in !widget.liveCatalog && widget.guestHouses.isEmpty
+            ? [widget.property]
+            : widget.guestHouses)
+      if (property.activeRooms.isNotEmpty) _stayListing(property: property),
+    if (!widget.liveCatalog)
+      ...demoListings.where((listing) => listing.type != ServiceType.stays),
+    for (final vehicle in _vehicles)
+      (
+        name: vehicle.name,
+        location: vehicle.location,
+        price: vehicle.priceLabel,
+        unitPrice: vehicle.dailyRate,
+        demoRating: 0.0,
+        image: vehicle.image,
+        type: ServiceType.cars,
+        room: null,
+        property: null,
+        rental: vehicle,
+        tour: null,
+      ),
+  ];
+
+  Iterable<Listing> get _results => _catalog.where(
+    (listing) =>
+        (_category == ServiceType.all || listing.type == _category) &&
+        ('${listing.name} ${listing.location} ${listing.rental?.companyName ?? ''} ${listing.tour?.agencyName ?? ''}'
+            .toLowerCase()
+            .contains(_query.trim().toLowerCase())),
+  );
 
   void _openExplore({ServiceType? category}) {
     setState(() {
       _tab = 1;
       _query = '';
+      _serviceSearch.clear();
       if (category != null) {
         _category = category;
       } else if (_category.index > ServiceType.packages.index) {
@@ -276,10 +428,102 @@ class _TravelerHomeState extends State<TravelerHome> {
                     trailing: FilledButton(
                       onPressed: () {
                         Navigator.of(context).pop();
-                        _requestBooking(_stayListing(room: room));
+                        _requestBooking(
+                          _stayListing(property: widget.property, room: room),
+                        );
                       },
                       child: const Text('Book'),
                     ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showLiveOffer(TravelerOffer offer) {
+    final matching = _catalog.where((listing) {
+      if (offer.agency)
+        return listing.tour?.ownerUid == offer.ownerUid &&
+            (offer.eligibleIds.isEmpty ||
+                offer.eligibleIds.contains(listing.tour?.package.id));
+      if (offer.rental) {
+        final vehicle = listing.rental;
+        return vehicle?.ownerUid == offer.ownerUid &&
+            (offer.vehicleTypes.isEmpty ||
+                offer.vehicleTypes.contains(vehicle?.category));
+      }
+      return listing.property?.propertyId == offer.ownerUid &&
+          listing.room != null &&
+          (offer.eligibleIds.isEmpty ||
+              offer.eligibleIds.contains(listing.room!.id));
+    }).toList();
+    final dates = MaterialLocalizations.of(context);
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: AppBar(title: Text(offer.title)),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(18),
+                child: SafarPhoto(offer.image, height: 200, fit: BoxFit.cover),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                offer.savings,
+                style: Theme.of(context).textTheme.headlineSmall,
+              ),
+              Text(offer.description),
+              if (!offer.activeAt(DateTime.now()))
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    'Upcoming offer. The discount becomes available on the start date.',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              const SizedBox(height: 12),
+              Text(
+                '${dates.formatMediumDate(offer.start)} – ${dates.formatMediumDate(offer.end)}',
+              ),
+              if (offer.agency)
+                Text('Minimum ${offer.minimumTravelers} traveler(s)'),
+              if (!offer.rental && !offer.agency)
+                Text(
+                  'Minimum ${offer.minNights} night(s), ${offer.minRooms} room(s)',
+                ),
+              if (offer.vehicleTypes.isNotEmpty)
+                Text('Vehicle types: ${offer.vehicleTypes.join(', ')}'),
+              if (offer.terms.isNotEmpty) Text(offer.terms),
+              const SizedBox(height: 16),
+              Text(
+                offer.agency
+                    ? 'Available Packages'
+                    : offer.rental
+                    ? 'Available Vehicles'
+                    : 'Rooms',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              if (matching.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Text('No matching services are currently available.'),
+                ),
+              for (final listing in matching)
+                Card.outlined(
+                  child: ListTile(
+                    leading: SizedBox(
+                      width: 60,
+                      child: SafarPhoto(listing.image),
+                    ),
+                    title: Text(listing.name),
+                    subtitle: Text(listing.price),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => _openListing(listing),
                   ),
                 ),
             ],
@@ -364,13 +608,14 @@ class _TravelerHomeState extends State<TravelerHome> {
 
   Future<void> _openListing(Listing listing) async {
     final room = listing.room;
+    final property = listing.property ?? widget.property;
     final (subtitle, description, features) = switch (listing.type) {
       ServiceType.stays => (
-        room == null ? 'Karimabad Branch' : widget.property.profile.name,
-        room?.description ?? widget.property.profile.description,
+        property.profile.name,
+        room?.description ?? property.profile.description,
         [
           for (final label
-              in (room?.amenities ?? widget.property.profile.amenities)
+              in (room?.amenities ?? property.profile.amenities)
                   .split(',')
                   .map((label) => label.trim())
                   .where((label) => label.isNotEmpty))
@@ -389,21 +634,30 @@ class _TravelerHomeState extends State<TravelerHome> {
         ],
       ),
       ServiceType.cars => (
-        'Gilgit Drive Rentals',
-        'An automatic Toyota Corolla for local journeys. Pick up at Gilgit Airport or the city center and choose self-drive or a chauffeur.',
+        listing.rental?.companyName ?? rentalCompany,
+        listing.rental?.description ?? '',
         [
-          (Icons.airline_seat_recline_normal, '5 seats'),
-          (Icons.settings_outlined, 'Automatic'),
-          (Icons.local_gas_station_outlined, 'Petrol'),
+          (
+            Icons.airline_seat_recline_normal,
+            '${listing.rental?.seats ?? 5} seats',
+          ),
+          (
+            Icons.settings_outlined,
+            listing.rental?.transmission ?? 'Automatic',
+          ),
+          (Icons.local_gas_station_outlined, listing.rental?.fuel ?? 'Petrol'),
         ],
       ),
       _ => (
-        'Hunza Trails Travel',
-        'A four-day trip from Gilgit through Karimabad, Attabad Lake and Passu Cones, with lodging, breakfast and transport included.',
+        listing.tour?.agencyName ?? 'Hunza Trails Travel',
+        listing.tour?.package.description ??
+            'A guided tour with local support.',
         [
-          (Icons.calendar_today_outlined, '4 days'),
-          (Icons.hotel_outlined, 'Lodging'),
-          (Icons.directions_bus_outlined, 'Transport'),
+          if (listing.tour != null)
+            for (final included in listing.tour!.package.inclusions)
+              (Icons.check_circle_outline, included)
+          else
+            (Icons.calendar_today_outlined, 'Scheduled tour'),
         ],
       ),
     };
@@ -412,24 +666,54 @@ class _TravelerHomeState extends State<TravelerHome> {
     final book = await Navigator.of(context).push<Object>(
       MaterialPageRoute(
         builder: (context) => ServiceDetails(
+          providerUid:
+              listing.property?.propertyId ??
+              listing.rental?.ownerUid ??
+              listing.tour?.ownerUid,
+          providerKind: listing.type == ServiceType.stays
+              ? ReservationKind.stay
+              : listing.type == ServiceType.cars
+              ? ReservationKind.car
+              : ReservationKind.tour,
           title: listing.name,
           subtitle: subtitle,
           image: listing.image,
+          propertyImage: listing.type == ServiceType.stays
+              ? property.profile.cover
+              : null,
           description: description,
           amenities: features,
           price: listing.price,
           location: listing.location,
-          rental: isRental ? demoFleet.first : null,
+          rental: isRental ? listing.rental ?? demoFleet.first : null,
+          rentalFleet: widget.liveCatalog
+              ? _vehicles
+                    .where((v) => v.ownerUid == listing.rental?.ownerUid)
+                    .toList()
+              : null,
           guestHouse: listing.type == ServiceType.stays,
-          roomPhotos: room?.photos,
+          roomPhotos: listing.tour != null
+              ? [listing.tour!.package.image, ...listing.tour!.package.images]
+              : room == null
+              ? null
+              : <String>{room.image, ...room.photos}.toList(),
+          propertyRooms: listing.type == ServiceType.stays
+              ? property.activeRooms.toList()
+              : const [],
+          selectedRoom: room,
+          onBookNow: (selection) => _requestBooking(
+            listing,
+            rental: selection is RentalVehicle ? selection : null,
+            room: selection is RoomType ? selection : null,
+          ),
           propertyContact: listing.type == ServiceType.stays
               ? [
-                  widget.property.profile.contact,
-                  widget.property.profile.email,
+                  property.profile.contact,
+                  property.profile.email,
                 ].where((value) => value.isNotEmpty).join('\n')
-              : '',
+              : listing.tour?.phone ?? '',
           propertyPolicies: listing.type == ServiceType.stays
-              ? widget.property.profile.policies
+              ? property.profile.policies
               : '',
           isFavorite: _favorites.contains(listing.name),
           onFavorite: () => _toggleFavorite(listing),
@@ -440,32 +724,118 @@ class _TravelerHomeState extends State<TravelerHome> {
       ),
     );
     if (!mounted) return;
+    if (book is BookingExit) return;
     if (book is RentalVehicle) {
       _requestBooking(listing, rental: book);
+    } else if (book is RoomType) {
+      _requestBooking(listing, room: book);
     } else if (book == true) {
       _requestBooking(listing);
     }
   }
 
-  String _feedbackKey(Listing listing) =>
-      listing.type == ServiceType.cars ? rentalCompany : listing.name;
+  String _feedbackKey(Listing listing) => listing.type == ServiceType.cars
+      ? '${listing.rental?.ownerUid ?? rentalCompany}/${listing.rental?.id ?? listing.name}'
+      : listing.name;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    if (!widget.liveCatalog) return _buildContent(context);
+    return StreamBuilder<List<TravelerOffer>>(
+      stream: _stayOffers,
+      builder: (context, stays) => StreamBuilder<List<TravelerOffer>>(
+        stream: _rentalOffers,
+        builder: (context, rentals) {
+          _liveOffers = [...?stays.data, ...?rentals.data, ..._agencyOffers]
+              .where(
+                (offer) =>
+                    offer.activeAt(DateTime.now()) ||
+                    (offer.agency &&
+                        !DateTime(
+                          offer.end.year,
+                          offer.end.month,
+                          offer.end.day + 1,
+                        ).isBefore(DateTime.now())),
+              )
+              .toList();
+          return Column(
+            children: [
+              if (stays.hasError || rentals.hasError)
+                MaterialBanner(
+                  content: Text(
+                    'Deals could not be loaded. Please reopen this screen shortly.',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _stayOffers = TravelerOfferRepository().watch(
+                          rental: false,
+                        );
+                        _rentalOffers = TravelerOfferRepository().watch(
+                          rental: true,
+                        );
+                      }),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                ),
+              Expanded(child: _buildLiveCatalog(context)),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildLiveCatalog(BuildContext context) {
+    return StreamBuilder<List<RentalVehicle>>(
+      stream: _rentalCatalog,
+      builder: (context, snapshot) {
+        _vehicles = snapshot.data ?? [];
+        return Column(
+          children: [
+            if (snapshot.hasError)
+              MaterialBanner(
+                content: Text(
+                  'Rental vehicles could not be loaded. Please try again shortly.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _rentalCatalog = RentalDirectoryRepository()
+                          .watchListed();
+                    }),
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            Expanded(child: _buildContent(context)),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    final bannerListings = <Listing>[];
+    final bannerOwners = <String>{};
+    for (final listing in _catalog) {
+      final owner =
+          listing.property?.propertyId ??
+          listing.rental?.ownerUid ??
+          listing.tour?.ownerUid;
+      if (owner != null &&
+          listing.image.startsWith('https://') &&
+          bannerOwners.add(owner))
+        bannerListings.add(listing);
+    }
     final destination = _destinations[_category];
     return Scaffold(
       appBar: AppBar(
         title: _tab == 0
             ? Row(children: [const SafarLogo(height: 38)])
             : Text(
-                const [
-                  '',
-                  'Explore',
-                  'AI Planner',
-                  'My Bookings',
-                  'Profile',
-                ][_tab],
+                const ['', 'Explore', 'Guide', 'My Bookings', 'Profile'][_tab],
               ),
         actions: [
           IconButton(
@@ -482,15 +852,38 @@ class _TravelerHomeState extends State<TravelerHome> {
         ],
       ),
       body: switch (_tab) {
-        2 => TripPlannerTab(
-          plans: _plans,
+        2 => SafarGuideTab(
+          onPackage: (ownerUid, packageId) {
+            final selected = _catalog
+                .where(
+                  (l) =>
+                      l.tour?.ownerUid == ownerUid &&
+                      l.tour?.package.id == packageId,
+                )
+                .firstOrNull;
+            if (selected != null) {
+              _openListing(selected);
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'This package is no longer available. Refresh Explore to see the latest options.',
+                  ),
+                ),
+              );
+            }
+          },
           onSave: (plan) => setState(() => _plans.insert(0, plan)),
         ),
         3 => BookingsTab(
           key: ValueKey(_bookingFocus),
           initialReference: _bookingFocus,
           bookings: _bookings,
-          onStatusChanged: _bookingRepository.updateStatus,
+          onStatusChanged:
+              widget.onBookingStatusChanged ??
+              (booking, status) async {
+                _bookingRepository.updateStatus(booking, status);
+              },
           onStayReview: _bookingRepository.submitStayReview,
           onExplore: () => _openExplore(),
         ),
@@ -505,11 +898,19 @@ class _TravelerHomeState extends State<TravelerHome> {
           onSignOut: widget.onSignOut,
           onSwitchToOwner: widget.onSwitchToOwner,
           onSave: (name) => setState(() => _name = name),
+          onPersistSave: widget.onPersistSave,
         ),
         _ => ListView(
           key: ValueKey(_tab),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
           children: [
+            if (_tourError != null)
+              const ListTile(
+                leading: Icon(Icons.info_outline),
+                title: Text(
+                  'Travel packages could not be loaded. Check your connection and reopen Explore.',
+                ),
+              ),
             if (_tab == 0) ...[
               Text(
                 'Hello, Traveler!',
@@ -518,19 +919,60 @@ class _TravelerHomeState extends State<TravelerHome> {
               ),
               const Text('Ready for your next adventure in Pakistan?'),
               const SizedBox(height: 16),
-              const _ScenicBanner(
-                image: 'hunza',
-                title: 'Explore the\nBeauty of Pakistan',
-                subtitle: 'From Hunza to Swat,\nplan, book and travel with AI.',
+              ProviderBannerCarousel(
+                items: [
+                  for (final listing in bannerListings.take(8))
+                    (
+                      image:
+                          listing.property?.profile.cover.startsWith(
+                                'https://',
+                              ) ==
+                              true
+                          ? listing.property!.profile.cover
+                          : listing.image,
+                      title: listing.name,
+                      subtitle: '${listing.location} \u00b7 ${listing.price}',
+                      onTap: () => _openListing(listing),
+                    ),
+                ],
               ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: () => _selectTab(2),
-                icon: const Icon(Icons.auto_awesome_outlined),
-                label: const Text('Ask Safar AI where to go\u2026'),
+              const SizedBox(height: 14),
+              TextField(
+                key: const ValueKey('traveler-home-search'),
+                controller: _serviceSearch,
+                textInputAction: TextInputAction.search,
+                onChanged: (value) => setState(() {
+                  _query = value;
+                  _category = ServiceType.all;
+                }),
+                onSubmitted: (value) => setState(() {
+                  _query = value;
+                  _tab = 1;
+                  _category = ServiceType.all;
+                }),
+                decoration: InputDecoration(
+                  hintText: 'Search stays, cars, packages\u2026',
+                  filled: true,
+                  fillColor: Theme.of(context).colorScheme.surfaceContainerLow,
+                  prefixIcon: const Icon(Icons.search_rounded),
+                  suffixIcon: IconButton(
+                    icon: const Icon(Icons.arrow_forward_rounded),
+                    onPressed: () => setState(() {
+                      _tab = 1;
+                      _query = _serviceSearch.text;
+                      _category = ServiceType.all;
+                    }),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 17),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
               ),
             ] else
               TextField(
+                controller: _serviceSearch,
                 onChanged: (value) => setState(() => _query = value),
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
@@ -568,7 +1010,7 @@ class _TravelerHomeState extends State<TravelerHome> {
                 ],
               ),
             ),
-            if (_tab == 0) ...[
+            if (_tab == 0 || _category == ServiceType.offers) ...[
               const SizedBox(height: 12),
               Text('Deals', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
@@ -580,20 +1022,35 @@ class _TravelerHomeState extends State<TravelerHome> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       for (final deal in [
-                        for (final offer in widget.property.activeDeals(
-                          DateTime.now(),
-                          _bookingRepository,
-                        ))
+                        for (final offer
+                            in widget.liveCatalog
+                                ? <PropertyDeal>[]
+                                : widget.property.activeDeals(
+                                    DateTime.now(),
+                                    _bookingRepository,
+                                  ))
                           (
                             title:
                                 '${offer.title} · ${offer.value}${offer.kind == DealDiscount.percent ? '% off' : ' PKR off'}',
                             image: offer.image,
+                            subtitle: 'View offer',
                             action: () => _showOffer(offer),
                           ),
-                        for (final offer in _deals)
+                        for (final offer in _liveOffers)
+                          (
+                            title: '${offer.title} · ${offer.savings}',
+                            image: offer.image,
+                            subtitle: offer.activeAt(DateTime.now())
+                                ? 'View offer'
+                                : 'Starts ${MaterialLocalizations.of(context).formatMediumDate(offer.start)}',
+                            action: () => _showLiveOffer(offer),
+                          ),
+                        for (final offer
+                            in widget.liveCatalog ? const [] : _deals)
                           (
                             title: offer.title,
                             image: offer.image,
+                            subtitle: 'Preview offer',
                             action: () =>
                                 _openExplore(category: offer.category),
                           ),
@@ -608,7 +1065,7 @@ class _TravelerHomeState extends State<TravelerHome> {
                             child: _ScenicBanner(
                               image: deal.image,
                               title: deal.title,
-                              subtitle: 'Demo offer',
+                              subtitle: deal.subtitle,
                               action: deal.action,
                             ),
                           ),
@@ -644,10 +1101,11 @@ class _TravelerHomeState extends State<TravelerHome> {
                     ),
                 ],
               ),
-              const Padding(
-                padding: EdgeInsets.only(bottom: 8),
-                child: Text('Demo listings'),
-              ),
+              if (!widget.liveCatalog)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text('Demo listings'),
+                ),
               if (_results.isEmpty)
                 const Text('No services match your search.'),
               LayoutBuilder(
@@ -702,7 +1160,7 @@ class _TravelerHomeState extends State<TravelerHome> {
           NavigationDestination(icon: Icon(Icons.search), label: 'Explore'),
           NavigationDestination(
             icon: Icon(Icons.auto_awesome_outlined),
-            label: 'AI Planner',
+            label: 'Guide',
           ),
           NavigationDestination(
             icon: Icon(Icons.event_note_outlined),
@@ -733,6 +1191,15 @@ class _ScenicBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final uri = Uri.tryParse(image);
+    final ImageProvider bannerImage =
+        uri != null &&
+            uri.hasAuthority &&
+            (uri.scheme == 'https' || uri.scheme == 'http')
+        ? NetworkImage(image)
+        : AssetImage(
+            image.startsWith('assets/') ? image : 'assets/images/$image.jpg',
+          );
     return Container(
       constraints: BoxConstraints(minHeight: action == null ? 178 : 140),
       padding: const EdgeInsets.all(16),
@@ -740,7 +1207,7 @@ class _ScenicBanner extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         color: const Color(0xFF0B3F46),
         image: DecorationImage(
-          image: AssetImage('assets/images/$image.jpg'),
+          image: bannerImage,
           fit: BoxFit.cover,
           colorFilter: const ColorFilter.mode(
             Color(0x7A092F34),
@@ -795,7 +1262,6 @@ class _ListingCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final rating = (travelerRating ?? listing.demoRating).toStringAsFixed(1);
     return Card.outlined(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
@@ -838,30 +1304,16 @@ class _ListingCard extends StatelessWidget {
                   ),
                   Text(listing.location),
                   const SizedBox(height: 4),
-                  Semantics(
-                    label:
-                        '${travelerRating == null ? 'Demo rating' : 'Your rating'}, $rating out of 5 stars',
-                    excludeSemantics: true,
-                    child: Wrap(
-                      spacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.star_rounded,
-                          size: 17,
-                          color: Colors.amber.shade700,
-                        ),
-                        Text(
-                          rating,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        if (travelerRating != null)
-                          Text(
-                            'Your rating',
-                            style: Theme.of(context).textTheme.labelSmall,
-                          ),
-                      ],
-                    ),
+                  ProviderRating(
+                    ownerUid:
+                        listing.property?.propertyId ??
+                        listing.rental?.ownerUid ??
+                        listing.tour?.ownerUid,
+                    kind: listing.type == ServiceType.stays
+                        ? ReservationKind.stay
+                        : listing.type == ServiceType.cars
+                        ? ReservationKind.car
+                        : ReservationKind.tour,
                   ),
                   Text(
                     listing.price,

@@ -1,3 +1,6 @@
+import '../traveler/provider_reviews.dart';
+import '../bookings/booking_model.dart' show ReservationKind;
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme/safar_tokens.dart';
@@ -13,14 +16,28 @@ class RentalCompanyDashboard extends StatelessWidget {
     required this.onVehicle,
     required this.onBooking,
     required this.onCampaigns,
+    required this.onCampaign,
+    required this.onFleetFilter,
+    required this.onBookingFilter,
+    required this.onOverdueBookings,
     required this.onWalkIn,
+    required this.onScanQr,
+    required this.onActivity,
+    required this.onAnalytics,
   });
   final RentalCompanyRepository repository;
   final ValueChanged<int> onNavigate;
   final ValueChanged<RentalVehicle> onVehicle;
   final ValueChanged<RentalBooking> onBooking;
   final VoidCallback onCampaigns;
+  final ValueChanged<RentalCampaign> onCampaign;
+  final ValueChanged<String> onFleetFilter;
+  final ValueChanged<RentalBookingStatus?> onBookingFilter;
+  final VoidCallback onOverdueBookings;
   final VoidCallback onWalkIn;
+  final VoidCallback onScanQr;
+  final VoidCallback onActivity;
+  final VoidCallback onAnalytics;
 
   @override
   Widget build(BuildContext context) {
@@ -30,48 +47,60 @@ class RentalCompanyDashboard extends StatelessWidget {
     final liveCampaigns = repository.campaigns
         .where((campaign) => campaign.isLiveAt(DateTime.now()))
         .toList();
+    final recentActivities = repository.notifications.toList()
+      ..sort((a, b) => b.time.compareTo(a.time));
+    final todaySchedule = repository.todayOperations.toList()
+      ..sort((a, b) {
+        final aTime = a.status == RentalBookingStatus.confirmed
+            ? a.start
+            : a.end;
+        final bTime = b.status == RentalBookingStatus.confirmed
+            ? b.start
+            : b.end;
+        return aTime.compareTo(bTime);
+      });
     final metrics = <(String, String, IconData, Color, VoidCallback)>[
       (
         '${repository.totalVehicles}',
         'Total fleet',
         Icons.directions_car_outlined,
         c.primary,
-        () => onNavigate(1),
+        () => onFleetFilter('All'),
       ),
       (
         '${repository.count(RentalVehicleStatus.available)}',
         'Available',
         Icons.key_outlined,
         const Color(0xFF1E7A52),
-        () => onNavigate(1),
+        () => onFleetFilter('Available'),
       ),
       (
         '${repository.count(RentalVehicleStatus.rented)}',
         'On the road',
         Icons.route_outlined,
         const Color(0xFF4C5E85),
-        () => onNavigate(1),
+        () => onFleetFilter('Rented'),
       ),
       (
         '${repository.count(RentalVehicleStatus.reserved)}',
         'Reserved',
         Icons.event_available_outlined,
         c.primary,
-        () => onNavigate(2),
+        () => onFleetFilter('Reserved'),
       ),
       (
         '${repository.count(RentalVehicleStatus.maintenance)}',
         'In service',
         Icons.build_outlined,
         const Color(0xFFB86A12),
-        () => onNavigate(3),
+        () => onFleetFilter('Maintenance'),
       ),
       (
         '${repository.vehicles.where((v) => v.status != RentalVehicleStatus.maintenance && v.odometer - v.lastServiceOdometer >= 7000).length}',
         'Service due',
         Icons.car_repair_outlined,
         const Color(0xFFB86A12),
-        () => onNavigate(3),
+        () => onFleetFilter('Service due'),
       ),
     ];
     return ListView(
@@ -148,30 +177,34 @@ class RentalCompanyDashboard extends StatelessWidget {
         const SizedBox(height: 8),
         LayoutBuilder(
           builder: (context, _) {
-            final items = <(String, String, IconData, Color)>[
+            final items = <(String, String, IconData, Color, VoidCallback)>[
               (
                 '${repository.pending.length}',
                 'Pending requests',
                 Icons.pending_actions,
                 const Color(0xFFB86A12),
+                () => onBookingFilter(RentalBookingStatus.pending),
               ),
               (
                 '${repository.confirmed.length}',
                 'Confirmed',
                 Icons.event_available_outlined,
                 c.primary,
+                () => onBookingFilter(RentalBookingStatus.confirmed),
               ),
               (
                 '${repository.active.length}',
                 'Active rentals',
                 Icons.route_outlined,
                 const Color(0xFF4C5E85),
+                () => onBookingFilter(RentalBookingStatus.active),
               ),
               (
                 '${repository.overdue.length}',
                 'Overdue returns',
                 Icons.alarm_outlined,
                 c.error,
+                onOverdueBookings,
               ),
             ];
             return Card(
@@ -193,19 +226,26 @@ class RentalCompanyDashboard extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    GridView.count(
-                      crossAxisCount: 2,
+                    GridView.builder(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            mainAxisExtent: 82,
+                            crossAxisSpacing: 8,
+                            mainAxisSpacing: 8,
+                          ),
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
-                      crossAxisSpacing: 8,
-                      mainAxisSpacing: 8,
-                      childAspectRatio: 2.1,
-                      children: [
-                        for (final item in items)
-                          _bookingMetricCard(context, item),
-                      ],
+                      itemCount: items.length,
+                      itemBuilder: (context, index) =>
+                          _bookingMetricCard(context, items[index]),
                     ),
                     const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: onScanQr,
+                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      label: const Text('Scan Booking QR'),
+                    ),
                     FilledButton.icon(
                       onPressed: onWalkIn,
                       icon: const Icon(Icons.person_add_alt_1_outlined),
@@ -218,34 +258,92 @@ class RentalCompanyDashboard extends StatelessWidget {
           },
         ),
         const SizedBox(height: 20),
-        _heading(
-          context,
-          'Bookings that need attention',
-          'All bookings',
-          () => onNavigate(2),
-        ),
+        _heading(context, 'Fleet inventory', 'View fleet', () => onNavigate(1)),
         const SizedBox(height: 8),
-        if (repository.pending.isEmpty)
-          _emptyCard(
-            context,
-            Icons.task_alt,
-            'You’re all caught up',
-            'New booking requests will appear here.',
-          )
-        else
-          for (final b in repository.pending.take(2))
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _bookingRequest(context, b),
+        _fleetInventoryCard(context),
+        const SizedBox(height: 18),
+        _heading(context, 'Today’s schedule', 'View all', () => onNavigate(3)),
+        Card(
+          color: c.surfaceContainerLow,
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Pickups and returns', style: t.titleLarge),
+                          Text(
+                            '${todaySchedule.where((b) => b.status == RentalBookingStatus.confirmed).length} pickups · ${todaySchedule.where((b) => b.status == RentalBookingStatus.active).length} returns today',
+                            style: t.bodySmall?.copyWith(
+                              color: c.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FloatingActionButton.extended(
+                      heroTag: null,
+                      extendedPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                      ),
+                      onPressed: () => onNavigate(3),
+                      label: const Text('View all'),
+                      icon: const Icon(Icons.arrow_forward_rounded, size: 17),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (todaySchedule.isEmpty)
+                  const Text('No pickups or returns scheduled today.')
+                else
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final booking in todaySchedule)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: SizedBox(
+                              width: 220,
+                              child: _scheduleCard(context, booking),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (repository.overdue.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _alertCard(
+                    context,
+                    '${repository.overdue.length} overdue rental${repository.overdue.length == 1 ? '' : 's'}',
+                    'Follow up on vehicles that have passed their return time.',
+                    Icons.warning_amber_rounded,
+                    () => onNavigate(2),
+                  ),
+                ],
+              ],
             ),
-        const SizedBox(height: 14),
+          ),
+        ),
+        const SizedBox(height: 18),
+        _performance(context),
+        const SizedBox(height: 18),
         _heading(
           context,
           'Fleet availability',
           'Manage fleet',
           () => onNavigate(1),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         SizedBox(
           height: wide ? 236 : 222,
           child: ListView.separated(
@@ -258,122 +356,152 @@ class RentalCompanyDashboard extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 20),
-        _heading(
-          context,
-          'Today’s operations',
-          'View operations',
-          () => onNavigate(3),
-        ),
-        const SizedBox(height: 8),
-        if (repository.todayOperations.isEmpty)
-          _emptyCard(
-            context,
-            Icons.event_available_outlined,
-            'No scheduled handovers today',
-            'Upcoming pickups and returns will show here.',
-          )
-        else
-          for (final b in repository.todayOperations) _operationRow(context, b),
-        if (repository.todayOperations.isEmpty &&
-            (repository.upcoming.isNotEmpty ||
-                repository.active.isNotEmpty)) ...[
-          const SizedBox(height: 8),
-          for (final b in [
-            ...repository.upcoming,
-            ...repository.active,
-          ].take(3))
-            _operationRow(context, b),
-        ],
-        if (repository.overdue.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          _alertCard(
-            context,
-            '${repository.overdue.length} overdue rental${repository.overdue.length == 1 ? '' : 's'}',
-            'Follow up on vehicles that have passed their return time.',
-            Icons.warning_amber_rounded,
-            () => onNavigate(2),
-          ),
-        ],
-        const SizedBox(height: 20),
-        _performance(context),
-        const SizedBox(height: 20),
-        _heading(
-          context,
-          'Maintenance alerts',
-          'Open operations',
-          () => onNavigate(3),
-        ),
-        const SizedBox(height: 8),
-        for (final m
-            in repository.maintenance
-                .where((x) => x.status != 'Completed')
-                .take(2))
-          _maintenanceRow(context, m),
-        const SizedBox(height: 20),
-        _heading(context, 'Active campaigns', 'View all', onCampaigns),
-        const SizedBox(height: 8),
-        if (liveCampaigns.isEmpty)
-          _emptyCard(
-            context,
-            Icons.local_offer_outlined,
-            'No live campaigns today',
-            'Scheduled and draft offers remain in Campaigns.',
-          )
-        else
-          SizedBox(
-            height: 120,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: liveCampaigns.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 10),
-              itemBuilder: (context, i) {
-                final campaign = liveCampaigns[i];
-                return SizedBox(
-                  width: wide ? 330 : 290,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(SafarCorners.card),
-                    child: Stack(
-                      fit: StackFit.expand,
+        const SizedBox(height: 18),
+        _maintenanceSummary(context),
+        const SizedBox(height: 14),
+        Card.outlined(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('Active campaigns', style: t.titleLarge),
+                    ),
+                    TextButton(
+                      onPressed: onCampaigns,
+                      child: const Text('View all'),
+                    ),
+                  ],
+                ),
+                if (liveCampaigns.isEmpty)
+                  const ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('No active campaigns'),
+                  )
+                else
+                  SingleChildScrollView(
+                    key: const ValueKey('rental-campaign-carousel'),
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
                       children: [
-                        SafarPhoto(campaign.image),
-                        const DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.centerLeft,
-                              end: Alignment.centerRight,
-                              colors: [Color(0xE60B3F46), Color(0x160B3F46)],
+                        for (final campaign in liveCampaigns)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10, right: 8),
+                            child: SizedBox(
+                              width: liveCampaigns.length == 1
+                                  ? 300
+                                  : (MediaQuery.sizeOf(context).width - 76)
+                                        .clamp(230.0, 320.0),
+                              child: Material(
+                                color: c.surfaceContainerLow,
+                                borderRadius: BorderRadius.circular(
+                                  SafarCorners.control,
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () => onCampaign(campaign),
+                                  child: Row(
+                                    children: [
+                                      SafarPhoto(
+                                        campaign.image,
+                                        width: 72,
+                                        height: 88,
+                                      ),
+                                      Expanded(
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(10),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                campaign.title,
+                                                style: t.titleMedium,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                              Text(
+                                                '${campaign.discount}% off',
+                                                style: t.labelLarge?.copyWith(
+                                                  color: c.primary,
+                                                ),
+                                              ),
+                                              Text(
+                                                'Ends ${_date(campaign.end)}',
+                                                style: t.bodySmall,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          right: 8,
+                                        ),
+                                        child: Icon(
+                                          Icons.chevron_right,
+                                          color: c.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              Text(
-                                '${campaign.discount}% OFF',
-                                style: t.labelLarge?.copyWith(
-                                  color: Colors.white,
-                                ),
-                              ),
-                              Text(
-                                campaign.title,
-                                style: t.titleMedium?.copyWith(
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
                       ],
                     ),
                   ),
-                );
-              },
+              ],
             ),
           ),
+        ),
+        const SizedBox(height: 18),
+        Card.outlined(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text('Recent activities', style: t.titleLarge),
+                    ),
+                    TextButton(
+                      onPressed: onActivity,
+                      child: const Text('View history'),
+                    ),
+                  ],
+                ),
+                if (recentActivities.isEmpty)
+                  const ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('No recent rental activity'),
+                  ),
+                for (final activity in recentActivities.take(5))
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: CircleAvatar(
+                      backgroundColor: c.primaryContainer,
+                      foregroundColor: c.onPrimaryContainer,
+                      child: Icon(activity.icon, size: 19),
+                    ),
+                    title: Text(activity.title, style: t.titleMedium),
+                    subtitle: Text(
+                      '${activity.body} · ${_dateTime(context, activity.time)}',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: onActivity,
+                  ),
+              ],
+            ),
+          ),
+        ),
         const SizedBox(height: 20),
       ],
     );
@@ -465,34 +593,10 @@ class RentalCompanyDashboard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 7),
-                        Row(
-                          children: [
-                            const Icon(
-                              Icons.star,
-                              color: Color(0xFFFFC247),
-                              size: 18,
-                            ),
-                            const SizedBox(width: 4),
-                            const Text(
-                              '4.8',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            const Flexible(
-                              child: Text(
-                                '(186 reviews)',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ],
+                        ProviderRating(
+                          ownerUid: repository.ownerUid,
+                          kind: ReservationKind.car,
+                          color: Colors.amber,
                         ),
                       ],
                     ),
@@ -506,6 +610,270 @@ class RentalCompanyDashboard extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fleetInventoryCard(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final type = Theme.of(context).textTheme;
+    final total = repository.totalVehicles;
+    final available = repository.count(RentalVehicleStatus.available);
+    final statuses = <(String, int, Color)>[
+      ('Available', available, const Color(0xFF1E7A52)),
+      (
+        'Reserved',
+        repository.count(RentalVehicleStatus.reserved),
+        colors.primary,
+      ),
+      (
+        'Rented',
+        repository.count(RentalVehicleStatus.rented),
+        const Color(0xFF4C5E85),
+      ),
+      (
+        'Maintenance',
+        repository.count(RentalVehicleStatus.maintenance),
+        const Color(0xFFB86A12),
+      ),
+    ];
+    return Card.outlined(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Fleet inventory', style: type.titleLarge),
+                      const SizedBox(height: 6),
+                      Text(
+                        '$available of $total vehicles available',
+                        style: type.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => onNavigate(1),
+                        child: const Text('View fleet'),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox.square(
+                  dimension: 82,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Positioned.fill(
+                        child: CircularProgressIndicator(
+                          value: repository.utilization.clamp(0.0, 1.0),
+                          strokeWidth: 7,
+                          strokeCap: StrokeCap.round,
+                          backgroundColor: colors.surfaceContainerHigh,
+                          semanticsLabel: 'Fleet utilization',
+                        ),
+                      ),
+                      ExcludeSemantics(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${(repository.utilization * 100).round()}%',
+                              style: type.titleLarge,
+                            ),
+                            Text('in use', style: type.labelSmall),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                height: 8,
+                child: ColoredBox(
+                  color: colors.surfaceContainerHigh,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (_, count, color) in statuses)
+                        if (count > 0 && total > 0)
+                          Expanded(
+                            flex: count,
+                            child: ColoredBox(color: color),
+                          ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 14,
+              runSpacing: 6,
+              children: [
+                for (final (label, count, color) in statuses)
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.circle, size: 8, color: color),
+                      const SizedBox(width: 5),
+                      Text('$label $count', style: type.labelMedium),
+                    ],
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _scheduleCard(BuildContext context, RentalBooking booking) {
+    final vehicle = repository.vehicle(booking.vehicleId);
+    final isPickup = booking.status == RentalBookingStatus.confirmed;
+    final time = isPickup ? booking.start : booking.end;
+    final place = isPickup ? booking.pickup : booking.dropoff;
+    final colors = Theme.of(context).colorScheme;
+    final type = Theme.of(context).textTheme;
+    final accent = isPickup ? colors.primary : const Color(0xFF4C5E85);
+    return Card.outlined(
+      margin: EdgeInsets.zero,
+      color: colors.surfaceContainerLow,
+      child: InkWell(
+        onTap: () => onBooking(booking),
+        borderRadius: BorderRadius.circular(SafarCorners.control),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    isPickup
+                        ? Icons.key_outlined
+                        : Icons.assignment_return_outlined,
+                    color: accent,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      isPickup ? 'Vehicle pickup' : 'Vehicle return',
+                      style: type.labelLarge?.copyWith(
+                        color: accent,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    TimeOfDay.fromDateTime(time).format(context),
+                    style: type.labelLarge,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                booking.customer,
+                style: type.titleMedium,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              Text(
+                vehicle.name,
+                style: type.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const Divider(height: 18),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.location_on_outlined, size: 16),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      place,
+                      style: type.bodySmall,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _maintenanceSummary(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final type = Theme.of(context).textTheme;
+    final maintenanceCount = repository.count(RentalVehicleStatus.maintenance);
+    final serviceDue = repository.vehicles
+        .where(
+          (vehicle) =>
+              vehicle.status != RentalVehicleStatus.maintenance &&
+              vehicle.odometer - vehicle.lastServiceOdometer >= 7000,
+        )
+        .length;
+    final detail = maintenanceCount == 0 && serviceDue == 0
+        ? 'No vehicles currently need service'
+        : '${maintenanceCount} under maintenance · $serviceDue service due';
+    return Card.outlined(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => onNavigate(3),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFB86A12).withValues(alpha: .13),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: const Icon(
+                  Icons.build_outlined,
+                  color: Color(0xFFB86A12),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Maintenance', style: type.titleMedium),
+                    const SizedBox(height: 2),
+                    Text(
+                      detail,
+                      style: type.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(Icons.chevron_right_rounded),
+            ],
+          ),
         ),
       ),
     );
@@ -585,7 +953,7 @@ class RentalCompanyDashboard extends StatelessWidget {
 
   Widget _bookingMetricCard(
     BuildContext context,
-    (String, String, IconData, Color) item,
+    (String, String, IconData, Color, VoidCallback) item,
   ) => Card.outlined(
     margin: EdgeInsets.zero,
     color: Color.alphaBlend(
@@ -597,7 +965,7 @@ class RentalCompanyDashboard extends StatelessWidget {
       side: BorderSide(color: item.$4.withValues(alpha: .22)),
     ),
     child: InkWell(
-      onTap: () => onNavigate(2),
+      onTap: item.$5,
       borderRadius: BorderRadius.circular(SafarCorners.control),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
@@ -638,126 +1006,6 @@ class RentalCompanyDashboard extends StatelessWidget {
       ),
     ),
   );
-
-  Widget _bookingRequest(BuildContext context, RentalBooking b) {
-    final v = repository.vehicle(b.vehicleId);
-    final t = Theme.of(context).textTheme;
-    final c = Theme.of(context).colorScheme;
-    return Card.outlined(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => onBooking(b),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  CircleAvatar(
-                    radius: 20,
-                    backgroundColor: c.primaryContainer,
-                    child: Icon(Icons.person_outline, color: c.primary),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(b.customer, style: t.titleMedium),
-                        Text(
-                          '${v.name} · ${b.days} days',
-                          style: t.bodySmall?.copyWith(
-                            color: c.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  _statusPill(context, 'New request', const Color(0xFFB86A12)),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  const Icon(Icons.calendar_month_outlined, size: 16),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      '${_date(b.start)} – ${_date(b.end)}',
-                      style: t.bodySmall,
-                    ),
-                  ),
-                  Text(
-                    'Rs ${_money(v.dailyRate * b.days)}',
-                    style: t.titleMedium,
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => _confirmAction(
-                        context,
-                        'Reject booking?',
-                        () => repository.reject(b.id),
-                      ),
-                      child: const Text('Reject'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: () {
-                        final ok = repository.accept(b.id);
-                        if (!ok)
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'This vehicle has an overlapping reservation.',
-                              ),
-                            ),
-                          );
-                      },
-                      child: const Text('Accept'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _confirmAction(
-    BuildContext context,
-    String title,
-    VoidCallback action,
-  ) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: const Text('The customer request will be marked rejected.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Keep request'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Reject'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) action();
-  }
 
   Widget _vehicleCard(BuildContext context, RentalVehicle v) => Card.outlined(
     margin: EdgeInsets.zero,
@@ -845,84 +1093,65 @@ class RentalCompanyDashboard extends StatelessWidget {
     ),
   );
 
-  Widget _operationRow(BuildContext context, RentalBooking b) {
-    final v = repository.vehicle(b.vehicleId);
-    final isPickup = b.status == RentalBookingStatus.confirmed;
-    return Card.outlined(
-      margin: const EdgeInsets.only(bottom: 7),
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-          child: Icon(
-            isPickup ? Icons.key_outlined : Icons.assignment_return_outlined,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-        ),
-        title: Text(
-          isPickup ? 'Pickup · ${b.customer}' : 'Return · ${b.customer}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        subtitle: Text('${v.name} · ${isPickup ? b.pickup : b.dropoff}'),
-        trailing: Text(
-          isPickup ? '10:00' : '16:00',
-          style: Theme.of(context).textTheme.labelLarge,
-        ),
-        onTap: () => onBooking(b),
-      ),
-    );
-  }
-
   Widget _performance(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final type = Theme.of(context).textTheme;
     return Card(
       color: colors.surfaceContainerLow,
+      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Performance this month', style: type.titleLarge),
-            const SizedBox(height: 8),
+            Row(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Icon(Icons.insights_outlined, color: colors.primary),
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Performance this month', style: type.titleLarge),
+                      Text(
+                        '${repository.monthlyBookings} rental bookings',
+                        style: type.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
             Text(
               'Rs. ${_money(repository.monthlyRevenue)}',
-              style: type.headlineSmall?.copyWith(color: colors.primary),
+              style: type.headlineSmall?.copyWith(
+                color: colors.primary,
+                fontWeight: FontWeight.w800,
+              ),
             ),
             Text(
-              'Demo revenue · ${repository.monthlyBookings} bookings',
+              'Monthly rental revenue',
               style: type.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
             ),
             const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => onNavigate(4),
-                icon: const Icon(Icons.insights_outlined),
-                label: const Text('View analytics'),
-              ),
+            TextButton.icon(
+              onPressed: onAnalytics,
+              icon: const Icon(Icons.arrow_forward_rounded),
+              label: const Text('View analytics'),
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _maintenanceRow(BuildContext context, MaintenanceRecord m) {
-    final v = repository.vehicle(m.vehicleId);
-    return Card.outlined(
-      margin: const EdgeInsets.only(bottom: 7),
-      child: ListTile(
-        leading: const Icon(
-          Icons.build_circle_outlined,
-          color: Color(0xFFB86A12),
-        ),
-        title: Text('${v.name} · ${m.title}'),
-        subtitle: Text(
-          '${m.status} · ${_date(m.date)} · Rs ${_money(m.estimatedCost)}',
-        ),
-        trailing: const Icon(Icons.chevron_right),
-        onTap: () => onNavigate(3),
       ),
     );
   }
@@ -943,18 +1172,6 @@ class RentalCompanyDashboard extends StatelessWidget {
       onTap: action,
     ),
   );
-  Widget _emptyCard(
-    BuildContext context,
-    IconData icon,
-    String title,
-    String subtitle,
-  ) => Card.outlined(
-    child: ListTile(
-      leading: Icon(icon, color: Theme.of(context).colorScheme.primary),
-      title: Text(title),
-      subtitle: Text(subtitle),
-    ),
-  );
   Widget _statusPill(BuildContext context, String text, Color color) =>
       Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
@@ -969,6 +1186,8 @@ class RentalCompanyDashboard extends StatelessWidget {
         ),
       );
   String _date(DateTime d) => '${d.day}/${d.month}';
+  String _dateTime(BuildContext context, DateTime d) =>
+      '${_date(d)} · ${TimeOfDay.fromDateTime(d).format(context)}';
   String _money(int n) => n.toString().replaceAllMapped(
     RegExp(r'\B(?=(\d{3})+(?!\d))'),
     (_) => ',',

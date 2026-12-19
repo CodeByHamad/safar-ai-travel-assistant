@@ -86,7 +86,16 @@ class _MaintenancePageState extends State<_MaintenancePage> {
       ),
     );
     if (context.mounted && complete == true) {
-      property.completeMaintenance(block);
+      try {
+        await property.completeMaintenance(block);
+      } catch (_) {
+        if (context.mounted)
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Maintenance could not be updated. Try again.'),
+            ),
+          );
+      }
     }
   }
 
@@ -299,17 +308,21 @@ class _MaintenanceEditorState extends State<_MaintenanceEditor> {
     text: (widget.block?.units ?? 1).toString(),
   );
   late final _notes = TextEditingController(text: widget.block?.notes);
+  late final _cost = TextEditingController(
+    text: (widget.block?.cost ?? 0).toString(),
+  );
 
   @override
   void dispose() {
     _units.dispose();
     _notes.dispose();
+    _cost.dispose();
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
     if (!_form.currentState!.validate() || _room == null) return;
-    final saved = widget.property.saveMaintenance(
+    final saved = await widget.property.saveMaintenance(
       MaintenanceBlock(
         id:
             widget.block?.id ??
@@ -320,6 +333,7 @@ class _MaintenanceEditorState extends State<_MaintenanceEditor> {
         start: _start,
         expectedEnd: _end,
         notes: _notes.text.trim(),
+        cost: int.tryParse(_cost.text.trim()) ?? 0,
       ),
       widget.repository,
     );
@@ -415,6 +429,17 @@ class _MaintenanceEditorState extends State<_MaintenanceEditor> {
             controller: _notes,
             decoration: const InputDecoration(labelText: 'Notes (optional)'),
             maxLines: 2,
+          ),
+          const SizedBox(height: 10),
+          TextFormField(
+            controller: _cost,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Cost (PKR, optional)',
+            ),
+            validator: (value) => (int.tryParse((value ?? '').trim()) ?? -1) < 0
+                ? 'Enter a valid non-negative cost'
+                : null,
           ),
         ],
       ),

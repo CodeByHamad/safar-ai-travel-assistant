@@ -1,4 +1,4 @@
-import 'dart:io';
+import '../platform/local_image.dart';
 
 import 'package:flutter/material.dart';
 
@@ -20,9 +20,19 @@ class SafarPhoto extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ImageProvider image = source.startsWith('/')
-        ? FileImage(File(source))
-        : AssetImage('assets/images/$source.jpg');
+    final uri = Uri.tryParse(source);
+    final ImageProvider image;
+    if (uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'https' || uri.scheme == 'http')) {
+      image = NetworkImage(source);
+    } else if (source.startsWith('/') || source.startsWith('data:image/')) {
+      image = localPhotoImage(source);
+    } else {
+      image = AssetImage(
+        source.startsWith('assets/') ? source : 'assets/images/$source.jpg',
+      );
+    }
     return Image(
       image: image,
       width: width,

@@ -1,8 +1,11 @@
+import '../../core/platform/safar_method_channel.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/safar_tokens.dart';
 import '../../core/widgets/safar_photo.dart';
+import '../auth/registration_cover_uploader.dart';
 import '../bookings/booking_model.dart';
 import 'owner_demo_data.dart';
 import 'owner_front_desk.dart';
@@ -166,7 +169,10 @@ class _DealEditorState extends State<_DealEditor> {
   late final _rooms = {...?widget.existing?.roomIds};
   late var _kind = widget.existing?.kind ?? DealDiscount.percent;
   late var _image = widget.existing?.image ?? 'baltit';
+  late final _id =
+      widget.existing?.id ?? 'deal-${DateTime.now().microsecondsSinceEpoch}';
   bool _picking = false;
+  bool _saving = false;
   late var _start = widget.existing?.start ?? DateTime.now();
   late var _end = widget.existing?.end ?? _start.add(const Duration(days: 7));
   late DateTimeRange? _stay = widget.existing?.stayStart == null
@@ -193,7 +199,7 @@ class _DealEditorState extends State<_DealEditor> {
   }
 
   PropertyDeal _deal(bool published) => (
-    id: widget.existing?.id ?? 'deal-${DateTime.now().microsecondsSinceEpoch}',
+    id: _id,
     title: _title.text.trim(),
     description: _description.text.trim(),
     terms: _terms.text.trim(),
@@ -211,8 +217,8 @@ class _DealEditorState extends State<_DealEditor> {
     published: published,
   );
 
-  void _save(bool published) {
-    if (_picking || !_form.currentState!.validate()) return;
+  Future<void> _save(bool published) async {
+    if (_picking || _saving || !_form.currentState!.validate()) return;
     final deal = _deal(published);
     final eligible = widget.property.activeRooms.where(
       (room) => _rooms.isEmpty || _rooms.contains(room.id),
@@ -231,14 +237,32 @@ class _DealEditorState extends State<_DealEditor> {
       );
       return;
     }
-    widget.property.saveDeal(deal);
-    Navigator.pop(context);
+    setState(() => _saving = true);
+    try {
+      await widget.property.saveDeal(deal);
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      final message = switch (error) {
+        RegistrationCoverException(:final message) => message,
+        FirebaseException(code: 'permission-denied') =>
+          'Firestore denied the deal save for this account.',
+        _ =>
+          'The deal could not be saved. Check your connection and try again.',
+      };
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   Future<void> _pickBanner() async {
+    if (_picking || _saving) return;
     setState(() => _picking = true);
     try {
-      final source = await const MethodChannel('safar/room_photos')
+      final source = await const SafarMethodChannel('safar/room_photos')
           .invokeMethod<String>('pickRoomPhoto');
       if (mounted && source != null) setState(() => _image = source);
     } on PlatformException {
@@ -629,12 +653,12 @@ class _DealEditorState extends State<_DealEditor> {
           overflowAlignment: OverflowBarAlignment.end,
           children: [
             OutlinedButton.icon(
-              onPressed: _picking ? null : () => _save(false),
+              onPressed: _picking || _saving ? null : () => _save(false),
               icon: const Icon(Icons.save_outlined),
               label: const Text('Save Draft'),
             ),
             FilledButton.icon(
-              onPressed: _picking ? null : () => _save(true),
+              onPressed: _picking || _saving ? null : () => _save(true),
               icon: const Icon(Icons.check_rounded),
               label: Text(isLive ? 'Save Changes' : 'Publish Deal'),
             ),
@@ -1132,8 +1156,17 @@ Future<void> _confirmEndDeal(
       ],
     ),
   );
-  if (confirmed == true && context.mounted && property.endDeal(deal.id)) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('Deal ended.')));
+  if (confirmed == true && context.mounted) {
+    try {
+      if (await property.endDeal(deal.id) && context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('Deal ended.')));
+      }
+    } catch (_) {
+      if (context.mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Deal could not be ended. Try again.')),
+        );
+    }
   }
 }

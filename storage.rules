@@ -1,0 +1,49 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedInAs(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function hasRole(uid, role) {
+      return firestore.exists(/databases/(default)/documents/users/$(uid))
+        && firestore.get(/databases/(default)/documents/users/$(uid)).data.role == role
+        && firestore.get(/databases/(default)/documents/users/$(uid)).data.profileStatus == 'complete';
+    }
+
+    function canManageBusinessImages(uid) {
+      return firestore.exists(/databases/(default)/documents/users/$(uid))
+        && firestore.get(/databases/(default)/documents/users/$(uid)).data.role in ['guestHouse', 'carRental', 'travelAgency']
+        && firestore.get(/databases/(default)/documents/users/$(uid)).data.profileStatus in ['pending', 'complete'];
+    }
+
+    function validImageUpload() {
+      return request.resource != null
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    match /users/{uid}/profile/{fileName} {
+      allow read: if signedInAs(uid);
+      allow create, update: if signedInAs(uid) && validImageUpload();
+      allow delete: if signedInAs(uid);
+    }
+
+    match /businesses/{uid}/{category}/{allPaths=**} {
+      allow read: if request.auth != null
+        && (signedInAs(uid)
+          || (hasRole(request.auth.uid, 'traveler')
+            && category in ['profile', 'rooms', 'deals', 'fleet', 'campaigns']
+            && firestore.exists(/databases/(default)/documents/businessProfiles/$(uid))));
+      allow create, update: if signedInAs(uid)
+        && canManageBusinessImages(uid)
+        && validImageUpload();
+      allow delete: if signedInAs(uid)
+        && canManageBusinessImages(uid);
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

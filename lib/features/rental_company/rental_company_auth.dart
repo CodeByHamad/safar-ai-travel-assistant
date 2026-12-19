@@ -20,6 +20,7 @@ class RentalCompanyRegistration {
     required this.operatingLocations,
     required this.fleetSize,
     required this.coverImage,
+    required this.password,
   });
 
   final String ownerName,
@@ -33,6 +34,7 @@ class RentalCompanyRegistration {
   final List<String> operatingLocations;
   final int fleetSize;
   final String coverImage;
+  final String password;
 }
 
 Future<RentalCompanyRegistration?> openRentalCompanyRegistration(
@@ -171,6 +173,7 @@ class _RentalCompanyRegistrationScreenState
         operatingLocations: areas,
         fleetSize: int.parse(_fleet.text.trim()),
         coverImage: _cover,
+        password: _password.text,
       ),
     );
   }

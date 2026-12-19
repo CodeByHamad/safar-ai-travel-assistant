@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Safar on Android (Image Uploads Enabled)",
+      "request": "launch",
+      "type": "dart",
+      "toolArgs": [
+        "--dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev"
+      ]
+    }
+  ]
+}

@@ -1,5 +1,10 @@
+import '../../core/platform/safar_method_channel.dart';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/widgets/safar_photo.dart';
 import '../bookings/booking_model.dart';
@@ -414,7 +419,7 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
   void _error(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
-  void _save() {
+  Future<void> _save() async {
     if (!_paymentReceived || (_online && !_hasBankDetails)) return;
     if (!_form.currentState!.validate()) return;
     final room = _room;
@@ -505,6 +510,7 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
       payment: _payment,
       paymentReceived: _paymentReceived,
       roomNumbers: numbers,
+      ownerSample: widget.repository.persistWalkIn == null,
       paymentReference: _transferReference.text,
     );
     if (booking == null) {
@@ -524,6 +530,28 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
         at: now,
       );
     }
+    final persistWalkIn = widget.repository.persistWalkIn;
+    if (persistWalkIn != null) {
+      try {
+        if (!await persistWalkIn(booking)) {
+          widget.repository.remove(booking);
+          if (!mounted) return;
+          _error(
+            'The room was not reserved. Check availability and try again.',
+          );
+          return;
+        }
+        booking.remote = true;
+      } catch (_) {
+        widget.repository.remove(booking);
+        if (!mounted) return;
+        _error(
+          'Could not save the walk-in booking. Check your connection and retry.',
+        );
+        return;
+      }
+    }
+    if (!mounted) return;
     _error(
       checkedIn ? 'Walk-in registered and checked in.' : 'Walk-in registered.',
     );
@@ -755,7 +783,7 @@ class _OwnerWalkInState extends State<OwnerWalkIn> {
   }
 }
 
-class _WalkInSuccess extends StatelessWidget {
+class _WalkInSuccess extends StatefulWidget {
   const _WalkInSuccess({
     required this.booking,
     required this.property,
@@ -766,24 +794,359 @@ class _WalkInSuccess extends StatelessWidget {
   final DemoBookingRepository repository;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Walk-in registered')),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        ListTile(
-          leading: const Icon(Icons.check_circle_outline),
-          title: Text(booking.details!.traveler),
-          subtitle: Text(
-            '${booking.reference}\nRoom(s): ${booking.assignedRoomNumbers.join(', ')}',
+  State<_WalkInSuccess> createState() => _WalkInSuccessState();
+}
+
+class _WalkInSuccessState extends State<_WalkInSuccess> {
+  static const _downloadChannel = SafarMethodChannel('safar/rental_slip');
+  bool _downloading = false;
+
+  String _date(DateTime value) =>
+      '${MaterialLocalizations.of(context).formatMediumDate(value)} · ${TimeOfDay.fromDateTime(value).format(context)}';
+
+  Future<void> _download() async {
+    if (_downloading) return;
+    setState(() => _downloading = true);
+    try {
+      final booking = widget.booking;
+      final details = booking.details!;
+      final qr = await QrPainter(
+        data: booking.ticketPayload,
+        version: QrVersions.auto,
+        gapless: true,
+        eyeStyle: const QrEyeStyle(color: Colors.black),
+        dataModuleStyle: const QrDataModuleStyle(color: Colors.black),
+      ).toImageData(240, format: ui.ImageByteFormat.png);
+      final path = await _downloadChannel.invokeMethod<String>(
+        'downloadGuestHousePdf',
+        {
+          'property': widget.property.profile.name,
+          'phone': widget.property.profile.contact,
+          'bookingId': booking.reference,
+          'guest': details.traveler,
+          'guestPhone': booking.guestPhone ?? '',
+          'room': details.option,
+          'roomNumbers': booking.assignedRoomNumbers.join(', '),
+          'checkIn': _date(booking.dates.start),
+          'checkOut': _date(booking.dates.end),
+          'guests': details.guestCount,
+          'nights':
+              booking.quantity ~/
+              (details.inventoryUnits == 0 ? 1 : details.inventoryUnits),
+          'rooms': details.inventoryUnits,
+          'total': booking.total,
+          'payment': booking.walkInPayment?.label ?? 'Paid',
+          if (qr != null)
+            'qrPng': qr.buffer.asUint8List(qr.offsetInBytes, qr.lengthInBytes),
+        },
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Receipt saved to Downloads${path == null ? '' : ': $path'}',
           ),
         ),
-        FilledButton(
-          onPressed: () =>
-              openOwnerBookingDetails(context, booking, property, repository),
-          child: const Text('View Booking'),
-        ),
-      ],
+      );
+    } on PlatformException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(error.message ?? 'Could not save the receipt.'),
+          ),
+        );
+      }
+    } on MissingPluginException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Receipt download is unavailable on this platform.'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _downloading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Booking receipt')),
+    body: ListenableBuilder(
+      listenable: widget.repository,
+      builder: (context, _) {
+        final booking = widget.booking;
+        final details = booking.details!;
+        final colors = Theme.of(context).colorScheme;
+        final type = Theme.of(context).textTheme;
+        final room = widget.property.roomFor(booking);
+        final nights = booking.quantity ~/ details.inventoryUnits;
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    colors.primary,
+                    colors.primary.withValues(alpha: .78),
+                  ],
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.hotel_rounded, color: Colors.white),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          widget.property.profile.name,
+                          style: type.titleMedium?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const Icon(Icons.verified_rounded, color: Colors.white70),
+                    ],
+                  ),
+                  const SizedBox(height: 22),
+                  Text(
+                    'WALK-IN GUEST BOOKING',
+                    style: type.labelMedium?.copyWith(
+                      color: Colors.white70,
+                      letterSpacing: 1.3,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(
+                    'Booking receipt',
+                    style: type.headlineSmall?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SelectableText(
+                    'Booking ID  ${booking.reference}',
+                    style: type.bodyMedium?.copyWith(color: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+            _guestReceiptSection(
+              context,
+              'Guest details',
+              Icons.person_outline_rounded,
+              [
+                _guestReceiptRow(context, 'Guest name', details.traveler),
+                _guestReceiptRow(
+                  context,
+                  'Contact number',
+                  booking.guestPhone ?? '—',
+                ),
+                _guestReceiptRow(context, 'Guests', '${details.guestCount}'),
+              ],
+            ),
+            _guestReceiptSection(context, 'Stay details', Icons.bed_outlined, [
+              _guestReceiptRow(
+                context,
+                'Room type',
+                room?.name ?? details.option,
+              ),
+              _guestReceiptRow(
+                context,
+                'Room number(s)',
+                booking.assignedRoomNumbers.isEmpty
+                    ? 'Assignment pending'
+                    : booking.assignedRoomNumbers.join(', '),
+              ),
+              _guestReceiptRow(context, 'Check-in', _date(booking.dates.start)),
+              _guestReceiptRow(context, 'Check-out', _date(booking.dates.end)),
+              _guestReceiptRow(
+                context,
+                'Duration',
+                '$nights night${nights == 1 ? '' : 's'}',
+              ),
+              _guestReceiptRow(context, 'Rooms', '${details.inventoryUnits}'),
+            ]),
+            _guestReceiptSection(
+              context,
+              'Payment summary',
+              Icons.receipt_long_outlined,
+              [
+                _guestReceiptRow(
+                  context,
+                  'Rate per night',
+                  'PKR ${details.rate}',
+                ),
+                _guestReceiptRow(
+                  context,
+                  'Payment method',
+                  booking.walkInPayment?.label ?? 'Paid',
+                ),
+                if (booking.paymentReference?.isNotEmpty ?? false)
+                  _guestReceiptRow(
+                    context,
+                    'Transfer reference',
+                    booking.paymentReference!,
+                  ),
+                const Divider(height: 18),
+                _guestReceiptRow(
+                  context,
+                  'Grand total',
+                  'PKR ${booking.total}',
+                  strong: true,
+                ),
+              ],
+            ),
+            Card.outlined(
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.qr_code_2_rounded, color: colors.primary),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Booking QR code',
+                          style: type.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    QrImageView(
+                      data: booking.ticketPayload,
+                      size: 184,
+                      backgroundColor: Colors.white,
+                      semanticsLabel: 'Guest house booking QR code',
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Scan this code to look up and verify the booking.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Thank you for choosing ${widget.property.profile.name}. Keep this receipt for your records.',
+              textAlign: TextAlign.center,
+              style: type.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+            ),
+          ],
+        );
+      },
+    ),
+    bottomNavigationBar: SafeArea(
+      minimum: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => openOwnerBookingDetails(
+                context,
+                widget.booking,
+                widget.property,
+                widget.repository,
+              ),
+              icon: const Icon(Icons.receipt_long_outlined),
+              label: const Text('View booking details'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: _downloading ? null : _download,
+              icon: _downloading
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.download_rounded),
+              label: Text(_downloading ? 'Preparing…' : 'Download receipt'),
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }
+
+Widget _guestReceiptSection(
+  BuildContext context,
+  String title,
+  IconData icon,
+  List<Widget> children,
+) => Card(
+  margin: const EdgeInsets.only(bottom: 12),
+  child: Padding(
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(icon, color: Theme.of(context).colorScheme.primary, size: 20),
+            const SizedBox(width: 9),
+            Text(
+              title,
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        ...children,
+      ],
+    ),
+  ),
+);
+
+Widget _guestReceiptRow(
+  BuildContext context,
+  String label,
+  String value, {
+  bool strong = false,
+}) => Padding(
+  padding: const EdgeInsets.symmetric(vertical: 4),
+  child: Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        flex: 4,
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            fontWeight: strong ? FontWeight.w700 : null,
+          ),
+        ),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        flex: 5,
+        child: Text(
+          value,
+          textAlign: TextAlign.end,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
+            color: strong ? Theme.of(context).colorScheme.primary : null,
+          ),
+        ),
+      ),
+    ],
+  ),
+);

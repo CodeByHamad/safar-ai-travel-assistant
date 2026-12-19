@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:safar_ai/core/theme/safar_theme.dart';
+import 'package:safar_ai/core/widgets/safar_photo.dart';
 import 'package:safar_ai/main.dart';
 import 'package:safar_ai/features/rental_company/rental_company_models.dart';
 import 'package:safar_ai/features/rental_company/rental_company_auth.dart';
@@ -113,15 +114,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    for (final label in [
-      'All',
-      'Available',
-      'Reserved',
-      'Rented',
-      'Maintenance',
-    ]) {
-      expect(find.text(label), findsOneWidget);
+    for (final label in ['All', 'Available', 'Reserved', 'Rented']) {
+      expect(
+        find.text(label),
+        label == 'Available' ? findsWidgets : findsOneWidget,
+      );
     }
+    await tester.drag(find.byType(ListView).first, const Offset(-520, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Maintenance'), findsOneWidget);
     expect(find.text('All vehicles'), findsNothing);
     for (
       var i = 0;
@@ -138,7 +139,7 @@ void main() {
     await tester.tap(find.text('Toyota Land Cruiser'));
     await tester.pumpAndSettle();
     expect(find.text('Vehicle details'), findsOneWidget);
-    expect(find.text('Specifications'), findsOneWidget);
+    expect(find.text('Amenities & Specifications'), findsOneWidget);
     for (var i = 0; i < 4 && find.text('Images').evaluate().isEmpty; i++) {
       await tester.drag(find.byType(ListView).last, const Offset(0, -420));
       await tester.pumpAndSettle();
@@ -150,14 +151,13 @@ void main() {
 
     await tester.drag(find.byType(ListView).last, const Offset(0, 1200));
     await tester.pumpAndSettle();
-    expect(find.text('Pictures'), findsOneWidget);
-    await tester.tap(find.text('Pictures'));
+    await tester.tap(find.byType(SafarPhoto).first);
     await tester.pumpAndSettle();
     expect(find.text('1 / 2'), findsOneWidget);
-    await tester.tap(find.byTooltip('Next photo'));
+    await tester.drag(find.byType(PageView), const Offset(-700, 0));
     await tester.pumpAndSettle();
     expect(find.text('2 / 2'), findsOneWidget);
-    await tester.tap(find.text('Close'));
+    await tester.pageBack();
     await tester.pumpAndSettle();
     for (
       var i = 0;
@@ -169,8 +169,8 @@ void main() {
     }
     expect(find.text('Current Booking'), findsOneWidget);
     expect(find.text('Omar Siddiqui'), findsOneWidget);
-    expect(find.text('Check-in'), findsOneWidget);
-    expect(find.text('Check-out'), findsOneWidget);
+    expect(find.text('Pickup'), findsOneWidget);
+    expect(find.text('Return'), findsOneWidget);
     expect(find.byType(CalendarDatePicker), findsNothing);
     expect(tester.takeException(), isNull);
 
@@ -269,12 +269,8 @@ void main() {
     await tester.tap(find.text('Car Rent'));
     await tester.pumpAndSettle();
     expect(find.text('Welcome back'), findsOneWidget);
-
-    final fields = find.byType(TextFormField);
-    await tester.enterText(fields.at(0), 'fleet@safar.demo');
-    await tester.enterText(fields.at(1), 'Karakoram123');
-    await tester.ensureVisible(find.text('Log in'));
-    await tester.tap(find.text('Log in'));
+    await tester.ensureVisible(find.text('Explore demo'));
+    await tester.tap(find.text('Explore demo'));
     await tester.pumpAndSettle();
     expect(find.text('Good morning, Ahmad'), findsOneWidget);
     expect(find.text('Fleet overview'), findsOneWidget);
@@ -306,10 +302,8 @@ void main() {
     expect(find.text('Fleet overview'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    for (var i = 0; i < 5 && find.text('Ayesha Khan').evaluate().isEmpty; i++) {
-      await tester.drag(find.byType(ListView).first, const Offset(0, -480));
-      await tester.pumpAndSettle();
-    }
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Bookings'));
+    await tester.pumpAndSettle();
     expect(find.text('Ayesha Khan'), findsWidgets);
     await tester.tap(find.text('Ayesha Khan').first);
     await tester.pumpAndSettle();

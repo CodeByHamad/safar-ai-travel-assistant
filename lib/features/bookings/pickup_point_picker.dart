@@ -1,3 +1,4 @@
+import '../../core/platform/safar_method_channel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,17 +7,19 @@ class PickupPointPicker extends StatefulWidget {
     super.key,
     required this.address,
     required this.initialLink,
+    this.locationLabel = 'pickup',
   });
 
   final String address;
   final String initialLink;
+  final String locationLabel;
 
   @override
   State<PickupPointPicker> createState() => _PickupPointPickerState();
 }
 
 class _PickupPointPickerState extends State<PickupPointPicker> {
-  static const _maps = MethodChannel('safar/maps');
+  static const _maps = SafarMethodChannel('safar/maps');
   final _form = GlobalKey<FormState>();
   late final _link = TextEditingController(text: widget.initialLink);
 
@@ -103,7 +106,7 @@ class _PickupPointPickerState extends State<PickupPointPicker> {
                       const SizedBox(width: 14),
                       Expanded(
                         child: Text(
-                          'Add your pickup pin',
+                          'Add your ${widget.locationLabel} pin',
                           style: theme.textTheme.titleLarge?.copyWith(
                             color: colors.onPrimaryContainer,
                             fontWeight: FontWeight.w800,

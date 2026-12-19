@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/widgets/safar_logo.dart';
 import 'rental_company_dashboard.dart';
+import 'rental_company_models.dart';
 import 'rental_company_repository.dart';
 import 'rental_company_screens.dart';
 
@@ -37,8 +38,25 @@ class RentalCompanyShell extends StatefulWidget {
 
 class _RentalCompanyShellState extends State<RentalCompanyShell> {
   _RentalTab _tab = _RentalTab.dashboard;
+  String _fleetFilter = 'All';
+  int _fleetSelectionRevision = 0;
+  RentalBookingStatus? _bookingFilter;
+  bool _overdueOnly = false;
+  int _bookingSelectionRevision = 0;
   void _open(Widget page) =>
       Navigator.of(context).push<void>(MaterialPageRoute(builder: (_) => page));
+
+  void _dashboardNavigate(int index) => setState(() {
+    _tab = _RentalTab.values[index];
+    if (index == _RentalTab.fleet.index) {
+      _fleetFilter = 'All';
+      _fleetSelectionRevision++;
+    } else if (index == _RentalTab.bookings.index) {
+      _bookingFilter = null;
+      _overdueOnly = false;
+      _bookingSelectionRevision++;
+    }
+  });
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -89,7 +107,7 @@ class _RentalCompanyShellState extends State<RentalCompanyShell> {
             listenable: widget.repository,
             builder: (context, _) => RentalCompanyDashboard(
               repository: widget.repository,
-              onNavigate: (i) => setState(() => _tab = _RentalTab.values[i]),
+              onNavigate: _dashboardNavigate,
               onVehicle: (v) => _open(
                 RentalVehicleDetails(
                   repository: widget.repository,
@@ -104,13 +122,54 @@ class _RentalCompanyShellState extends State<RentalCompanyShell> {
               ),
               onCampaigns: () =>
                   _open(RentalCampaignsScreen(repository: widget.repository)),
+              onCampaign: (campaign) => _open(
+                RentalCampaignDetails(
+                  repository: widget.repository,
+                  campaignId: campaign.id,
+                ),
+              ),
+              onFleetFilter: (filter) => setState(() {
+                _fleetFilter = filter;
+                _fleetSelectionRevision++;
+                _tab = _RentalTab.fleet;
+              }),
+              onBookingFilter: (filter) => setState(() {
+                _bookingFilter = filter;
+                _overdueOnly = false;
+                _bookingSelectionRevision++;
+                _tab = _RentalTab.bookings;
+              }),
+              onOverdueBookings: () => setState(() {
+                _bookingFilter = null;
+                _overdueOnly = true;
+                _bookingSelectionRevision++;
+                _tab = _RentalTab.bookings;
+              }),
               onWalkIn: () => _open(
                 RentalWalkInRegistration(repository: widget.repository),
               ),
+              onScanQr: () =>
+                  _open(RentalBookingQrScanner(repository: widget.repository)),
+              onActivity: () => _open(
+                RentalNotificationsScreen(repository: widget.repository),
+              ),
+              onAnalytics: () =>
+                  _open(RentalAnalyticsScreen(repository: widget.repository)),
             ),
           ),
-          RentalFleetScreen(repository: widget.repository),
-          RentalBookingsScreen(repository: widget.repository),
+          RentalFleetScreen(
+            key: ValueKey('$_fleetFilter-$_fleetSelectionRevision'),
+            repository: widget.repository,
+            initialFilter: _fleetFilter,
+          ),
+          RentalBookingsScreen(
+            key: ValueKey(
+              '$_bookingFilter-$_overdueOnly-$_bookingSelectionRevision',
+            ),
+            repository: widget.repository,
+            initialFilter: _bookingFilter,
+            overdueOnly: _overdueOnly,
+          ),
           RentalOperationsScreen(repository: widget.repository),
           _morePanel(context),
         ],

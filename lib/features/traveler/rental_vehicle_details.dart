@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../core/widgets/safar_photo.dart';
+
 import '../bookings/rental_vehicle.dart';
 
 class RentalVehicleDetails extends StatelessWidget {
@@ -10,7 +12,7 @@ class RentalVehicleDetails extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final image = 'assets/images/${vehicle.image}.jpg';
+    final photos = <String>{vehicle.image, ...vehicle.photos}.toList();
     final colors = theme.colorScheme;
     final specs = [
       (
@@ -95,7 +97,7 @@ class RentalVehicleDetails extends StatelessWidget {
                     'Bring photo ID and a valid driving licence for self-drive.',
                   ),
                 const Text(
-                  'Demo cancellation is free up to 24 hours before pickup.',
+                  'Confirm cancellation terms with the rental company.',
                 ),
               ],
             ),
@@ -109,44 +111,45 @@ class RentalVehicleDetails extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        Row(
-          children: [
-            for (final (label, zoom) in const [
-              ('Vehicle exterior', 1.0),
-              ('Vehicle close-up', 1.65),
-            ]) ...[
-              if (zoom > 1) const SizedBox(width: 10),
-              Expanded(
-                child: Card.outlined(
-                  margin: EdgeInsets.zero,
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => showDialog<void>(
-                      context: context,
-                      builder: (context) => Dialog(
-                        clipBehavior: Clip.antiAlias,
-                        child: InteractiveViewer(child: Image.asset(image)),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final (index, image) in photos.indexed) ...[
+                if (index > 0) const SizedBox(width: 10),
+                SizedBox(
+                  width: 180,
+                  child: Card.outlined(
+                    margin: EdgeInsets.zero,
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => showDialog<void>(
+                        context: context,
+                        builder: (context) => Dialog(
+                          clipBehavior: Clip.antiAlias,
+                          child: InteractiveViewer(child: SafarPhoto(image)),
+                        ),
                       ),
-                    ),
-                    child: AspectRatio(
-                      aspectRatio: 1.35,
-                      child: ClipRect(
-                        child: Transform.scale(
-                          scale: zoom,
-                          alignment: Alignment.bottomCenter,
-                          child: Image.asset(
-                            image,
-                            fit: BoxFit.cover,
-                            semanticLabel: label,
+                      child: AspectRatio(
+                        aspectRatio: 1.35,
+                        child: ClipRect(
+                          child: Transform.scale(
+                            scale: 1,
+                            alignment: Alignment.bottomCenter,
+                            child: SafarPhoto(
+                              image,
+                              fit: BoxFit.cover,
+                              semanticLabel: 'Vehicle photo',
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ],
     );

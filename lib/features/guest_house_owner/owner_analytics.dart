@@ -179,7 +179,7 @@ class _OwnerAnalyticsState extends State<OwnerAnalytics> {
                         ),
                       ),
                       Text(
-                        'Payments and checkout charges recorded in this period',
+                        'Owner-verified payments only',
                         style: TextStyle(color: colors.onPrimaryContainer),
                       ),
                     ],

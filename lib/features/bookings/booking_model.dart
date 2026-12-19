@@ -62,6 +62,7 @@ class DemoBooking {
     this.discount = 0,
     this.additionalCharges = 0,
     this.ownerSample = false,
+    this.remote = false,
     this.source = DemoBookingSource.online,
     this.walkInPayment,
     this.guestPhone,
@@ -69,13 +70,26 @@ class DemoBooking {
     this.assignedRoomNumbers = const [],
     DemoBookingStatus initialStatus = DemoBookingStatus.pending,
     this.paidAt,
+    this.paymentVerifiedBy,
     this.checkedInAt,
     this.checkedOutAt,
     this.paymentDeadline,
     DateTime? requestedAt,
+    DateTime? acceptedAt,
+    DateTime? rejectedAt,
+    DateTime? cancelledAt,
+    String? rejectionReason,
+    String? acceptedBy,
+    String? rejectedBy,
   }) : originalDates = dates,
        _status = initialStatus,
-       requestedAt = requestedAt ?? DateTime.now();
+       requestedAt = requestedAt ?? DateTime.now(),
+       _acceptedAt = acceptedAt,
+       _rejectedAt = rejectedAt,
+       _cancelledAt = cancelledAt,
+       _rejectionReason = rejectionReason,
+       acceptedBy = acceptedBy,
+       rejectedBy = rejectedBy;
 
   final String service;
   final DateTimeRange originalDates;
@@ -102,12 +116,14 @@ class DemoBooking {
   final int discount;
   final int additionalCharges;
   final bool ownerSample;
+  bool remote;
   final DemoBookingSource source;
   final WalkInPayment? walkInPayment;
   final String? guestPhone;
   final String? paymentReference;
   final List<String> assignedRoomNumbers;
   DateTime? paidAt;
+  String? paymentVerifiedBy;
   DateTime? checkedInAt;
   DateTime? checkedOutAt;
   String? checkedInBy;
@@ -131,7 +147,10 @@ class DemoBooking {
   DateTime? get rejectedAt => _rejectedAt;
   DateTime? get cancelledAt => _cancelledAt;
   String? get rejectionReason => _rejectionReason;
-  bool get needsOwnerApproval => details?.service.kind == ReservationKind.stay;
+  bool get needsOwnerApproval =>
+      details?.service.kind == ReservationKind.stay ||
+      details?.service.kind == ReservationKind.car ||
+      details?.service.kind == ReservationKind.tour;
   bool canCancelAt(DateTime now) =>
       status == DemoBookingStatus.pending ||
       status == DemoBookingStatus.awaitingPayment ||
@@ -145,7 +164,11 @@ class DemoBooking {
       (status == DemoBookingStatus.confirmed ||
           status == DemoBookingStatus.ongoing ||
           status == DemoBookingStatus.completed);
-  String get ticketPayload => 'SAFAR-DEMO:$reference';
+  String get ticketPayload => details?.service.kind == ReservationKind.car
+      ? 'SAFAR-RENTAL:$reference'
+      : details?.service.kind == ReservationKind.tour
+      ? 'SAFAR-AGENCY:$reference'
+      : 'SAFAR-DEMO:$reference';
   bool get closed => switch (_status) {
     DemoBookingStatus.completed ||
     DemoBookingStatus.rejected ||
@@ -154,6 +177,18 @@ class DemoBooking {
     _ => false,
   };
   int get total => unitPrice * quantity - discount + additionalCharges;
+
+  void restoreReview({
+    required int stars,
+    required String comment,
+    required DateTime at,
+    String? response,
+    bool reported = false,
+  }) {
+    review = (stars: stars, comment: comment, at: at);
+    ownerReviewResponse = response?.isEmpty == true ? null : response;
+    reviewReported = reported;
+  }
 
   void advance(DemoBookingStatus next, {DateTime? at, String? reason}) {
     final now = at ?? DateTime.now();
@@ -188,6 +223,12 @@ class DemoBooking {
     }
   }
 
+  void restoreExtensions(Iterable<StayExtension> values) {
+    _extensions
+      ..clear()
+      ..addAll(values);
+  }
+
   String summary(MaterialLocalizations formatting, {bool original = false}) {
     String dateLabel(DateTime date) {
       final day = formatting.formatShortDate(date);
@@ -220,6 +261,7 @@ class ReservationDraft {
     required this.dates,
     required this.option,
     required this.traveler,
+    this.travelerPhone = '',
     this.guideName = '',
     this.propertyId,
     this.roomTypeId,
@@ -240,6 +282,7 @@ class ReservationDraft {
   final DateTimeRange dates;
   final String option;
   final String traveler;
+  final String travelerPhone;
   final String guideName;
   final String? propertyId;
   final String? roomTypeId;
@@ -270,11 +313,45 @@ class DemoBookingRepository extends ChangeNotifier {
 
   final List<DemoBooking> _records;
   final Duration paymentWindow;
+  Future<bool> Function(DemoBooking)? persistStayApproval;
+  Future<bool> Function(DemoBooking)? persistStayPaymentVerification;
+  Future<bool> Function(DemoBooking, String)? persistStayRejection;
+  Future<bool> Function(DemoBooking, DemoBookingStatus)? persistTravelerStatus;
+  Future<bool> Function(DemoBooking, DateTime)? persistStayCheckIn;
+  Future<bool> Function(DemoBooking, DateTime, int)? persistStayCheckOut;
+  Future<bool> Function(DemoBooking)? persistWalkIn;
+  Future<bool> Function(DemoBooking, int, String)? persistStayReview;
+  Future<bool> Function(DemoBooking, String)? persistStayReviewResponse;
+  Future<bool> Function(DemoBooking)? persistStayReviewReport;
+  Future<StayExtension?> Function(DemoBooking, int, DateTime)?
+  persistStayExtension;
   int _sequence = 0;
   Timer? _expiryTimer;
 
   List<DemoBooking> get records =>
       List.unmodifiable(_records.where((booking) => !booking.ownerSample));
+
+  void restoreRemoteReview({
+    required String bookingId,
+    required int stars,
+    required String comment,
+    required DateTime at,
+    String? response,
+    bool reported = false,
+  }) {
+    final booking = _records
+        .where((item) => item.reference == bookingId)
+        .firstOrNull;
+    if (booking == null) return;
+    booking.restoreReview(
+      stars: stars,
+      comment: comment,
+      at: at,
+      response: response,
+      reported: reported,
+    );
+    notifyListeners();
+  }
 
   Iterable<DemoBooking> forStay(String propertyName, {String? propertyId}) =>
       _records.where(
@@ -298,6 +375,38 @@ class DemoBookingRepository extends ChangeNotifier {
       _scheduleExpiry();
       notifyListeners();
     }
+  }
+
+  void addRemoteBookings(Iterable<DemoBooking> bookings) {
+    for (final booking in bookings) {
+      _records.removeWhere((current) => current.reference == booking.reference);
+      _records.insert(0, booking);
+    }
+    refreshExpired();
+    notifyListeners();
+  }
+
+  void replaceRemoteBookings(
+    Iterable<DemoBooking> bookings, {
+    ReservationKind? kind,
+  }) {
+    _records.removeWhere(
+      (booking) =>
+          !booking.ownerSample &&
+          (kind == null || booking.details?.service.kind == kind),
+    );
+    _records.insertAll(0, bookings.toList());
+    refreshExpired();
+    notifyListeners();
+  }
+
+  void clearRemoteBookings() {
+    _records.removeWhere((booking) => !booking.ownerSample);
+    notifyListeners();
+  }
+
+  void remove(DemoBooking booking) {
+    if (_records.remove(booking)) notifyListeners();
   }
 
   StayExtension? extendStay(
@@ -334,6 +443,41 @@ class DemoBookingRepository extends ChangeNotifier {
     return slip;
   }
 
+  Future<StayExtension?> extendStayPersisted(
+    DemoBooking booking, {
+    required int nights,
+    required DateTime expectedCheckout,
+    required bool Function(DateTimeRange) hasAvailability,
+    DateTime? at,
+  }) async {
+    final rooms = booking.details?.inventoryUnits ?? 0;
+    final now = at ?? DateTime.now();
+    if (!_records.contains(booking) ||
+        !booking.needsOwnerApproval ||
+        booking.status != DemoBookingStatus.ongoing ||
+        booking.checkedInAt == null ||
+        booking.dates.end != expectedCheckout ||
+        rooms < 1 ||
+        nights < 1 ||
+        nights > 365) {
+      return null;
+    }
+    final dates = booking.extensionDates(nights);
+    if (!dates.end.isAfter(now) || !hasAvailability(dates)) return null;
+    final persist = persistStayExtension;
+    if (booking.remote && persist != null) {
+      final saved = await persist(booking, nights, expectedCheckout);
+      if (saved == null) return null;
+    }
+    return extendStay(
+      booking,
+      nights: nights,
+      expectedCheckout: expectedCheckout,
+      hasAvailability: (_) => true,
+      at: now,
+    );
+  }
+
   bool acceptStay(
     DemoBooking booking, {
     required bool Function() hasAvailability,
@@ -355,6 +499,39 @@ class DemoBookingRepository extends ChangeNotifier {
     return true;
   }
 
+  Future<bool> acceptStayPersisted(
+    DemoBooking booking, {
+    required bool Function() hasAvailability,
+    String actor = 'demo-owner',
+  }) async {
+    refreshExpired();
+    if (!_records.contains(booking) ||
+        !booking.needsOwnerApproval ||
+        booking.status != DemoBookingStatus.pending ||
+        !hasAvailability()) {
+      return false;
+    }
+    final persist = persistStayApproval;
+    if (persist != null && !await persist(booking)) return false;
+    return acceptStay(booking, hasAvailability: () => true, actor: actor);
+  }
+
+  Future<bool> verifyStayPaymentPersisted(DemoBooking booking) async {
+    if (!_records.contains(booking) ||
+        !booking.needsOwnerApproval ||
+        booking.status != DemoBookingStatus.awaitingPayment) {
+      return false;
+    }
+    final persist = persistStayPaymentVerification;
+    if (booking.remote && (persist == null || !await persist(booking))) {
+      return false;
+    }
+    booking._status = DemoBookingStatus.confirmed;
+    booking.paidAt = DateTime.now();
+    notifyListeners();
+    return true;
+  }
+
   bool rejectStay(
     DemoBooking booking,
     String reason, {
@@ -370,6 +547,37 @@ class DemoBookingRepository extends ChangeNotifier {
     booking.rejectedBy = actor;
     notifyListeners();
     return true;
+  }
+
+  Future<bool> rejectStayPersisted(
+    DemoBooking booking,
+    String reason, {
+    String actor = 'demo-owner',
+  }) async {
+    if (!_records.contains(booking) ||
+        !booking.needsOwnerApproval ||
+        booking.status != DemoBookingStatus.pending ||
+        reason.trim().isEmpty) {
+      return false;
+    }
+    final persist = persistStayRejection;
+    if (persist != null && !await persist(booking, reason)) return false;
+    return rejectStay(booking, reason, actor: actor);
+  }
+
+  Future<bool> updateStatusPersisted(
+    DemoBooking booking,
+    DemoBookingStatus status,
+  ) async {
+    if (status == DemoBookingStatus.cancelled &&
+        !booking.canCancelAt(DateTime.now())) {
+      return false;
+    }
+    final persist = persistTravelerStatus;
+    if (persist != null && !await persist(booking, status)) return false;
+    final previous = booking.status;
+    updateStatus(booking, status);
+    return booking.status != previous;
   }
 
   DemoBooking? findTicket(String value) {
@@ -430,6 +638,32 @@ class DemoBookingRepository extends ChangeNotifier {
     return true;
   }
 
+  Future<bool> checkInPersisted(
+    DemoBooking booking, {
+    required bool Function(DemoBooking) belongsToProperty,
+    required bool Function() hasCapacity,
+    String actor = 'demo-owner',
+    DateTime? at,
+  }) async {
+    final now = at ?? DateTime.now();
+    if (verifyTicket(booking, belongsToProperty: belongsToProperty, at: now) !=
+            DemoTicketStatus.valid ||
+        !hasCapacity()) {
+      return false;
+    }
+    final persist = persistStayCheckIn;
+    if (booking.remote && persist != null && !await persist(booking, now)) {
+      return false;
+    }
+    return checkIn(
+      booking,
+      belongsToProperty: belongsToProperty,
+      hasCapacity: () => true,
+      actor: actor,
+      at: now,
+    );
+  }
+
   bool checkOut(
     DemoBooking booking, {
     required bool Function(DemoBooking) belongsToProperty,
@@ -454,12 +688,44 @@ class DemoBookingRepository extends ChangeNotifier {
     return true;
   }
 
+  Future<bool> checkOutPersisted(
+    DemoBooking booking, {
+    required bool Function(DemoBooking) belongsToProperty,
+    int charges = 0,
+    String actor = 'demo-owner',
+    DateTime? at,
+  }) async {
+    final now = at ?? DateTime.now();
+    if (!_records.contains(booking) ||
+        !belongsToProperty(booking) ||
+        booking.status != DemoBookingStatus.ongoing ||
+        booking.checkedInAt == null ||
+        now.isBefore(booking.checkedInAt!) ||
+        charges < 0) {
+      return false;
+    }
+    final persist = persistStayCheckOut;
+    if (booking.remote &&
+        persist != null &&
+        !await persist(booking, now, charges)) {
+      return false;
+    }
+    return checkOut(
+      booking,
+      belongsToProperty: belongsToProperty,
+      charges: charges,
+      actor: actor,
+      at: now,
+    );
+  }
+
   DemoBooking? registerWalkIn(
     ReservationDraft draft, {
     required String phone,
     required WalkInPayment payment,
     required bool paymentReceived,
     required List<String> roomNumbers,
+    bool ownerSample = true,
     String? paymentReference,
   }) {
     final transferReference = paymentReference?.trim() ?? '';
@@ -484,7 +750,7 @@ class DemoBookingRepository extends ChangeNotifier {
       reference: 'GH-WALK-${now.microsecondsSinceEpoch}-${++_sequence}',
       discount: draft.discount,
       details: draft,
-      ownerSample: true,
+      ownerSample: ownerSample,
       source: DemoBookingSource.walkIn,
       guestPhone: phone,
       walkInPayment: payment,
@@ -500,7 +766,11 @@ class DemoBookingRepository extends ChangeNotifier {
     return booking;
   }
 
-  bool submitStayReview(DemoBooking booking, int stars, String comment) {
+  Future<bool> submitStayReview(
+    DemoBooking booking,
+    int stars,
+    String comment,
+  ) async {
     if (!_records.contains(booking) ||
         booking.ownerSample ||
         !booking.needsOwnerApproval ||
@@ -508,6 +778,11 @@ class DemoBookingRepository extends ChangeNotifier {
         booking.review != null ||
         stars < 1 ||
         stars > 5) {
+      return false;
+    }
+    final persist = persistStayReview;
+    if (booking.remote &&
+        (persist == null || !await persist(booking, stars, comment))) {
       return false;
     }
     booking.review = (
@@ -519,9 +794,13 @@ class DemoBookingRepository extends ChangeNotifier {
     return true;
   }
 
-  bool respondToStayReview(DemoBooking booking, String response) {
+  Future<bool> respondToStayReview(DemoBooking booking, String response) async {
     final text = response.trim();
     if (!_records.contains(booking) || booking.review == null || text.isEmpty) {
+      return false;
+    }
+    final persist = persistStayReviewResponse;
+    if (booking.remote && (persist == null || !await persist(booking, text))) {
       return false;
     }
     booking.ownerReviewResponse = text;
@@ -529,10 +808,14 @@ class DemoBookingRepository extends ChangeNotifier {
     return true;
   }
 
-  bool reportStayReview(DemoBooking booking) {
+  Future<bool> reportStayReview(DemoBooking booking) async {
     if (!_records.contains(booking) ||
         booking.review == null ||
         booking.reviewReported) {
+      return false;
+    }
+    final persist = persistStayReviewReport;
+    if (booking.remote && (persist == null || !await persist(booking))) {
       return false;
     }
     booking.reviewReported = true;
@@ -551,6 +834,15 @@ class DemoBookingRepository extends ChangeNotifier {
         continue;
       }
       booking.advance(DemoBookingStatus.expired, at: now);
+      final persist = persistTravelerStatus;
+      if (booking.remote && persist != null) {
+        unawaited(
+          persist(
+            booking,
+            DemoBookingStatus.expired,
+          ).then<void>((_) {}).catchError((Object _) {}),
+        );
+      }
       changed = true;
     }
     _scheduleExpiry();
@@ -602,6 +894,7 @@ class DemoBookingRepository extends ChangeNotifier {
       discount: draft.discount,
       additionalCharges: draft.additionalCharges,
       details: draft,
+      guestPhone: draft.travelerPhone,
     );
     _records.insert(0, booking);
     notifyListeners();

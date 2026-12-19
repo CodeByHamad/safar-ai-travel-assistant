@@ -8,6 +8,7 @@ import 'owner_front_desk.dart';
 import 'owner_maintenance.dart';
 import 'owner_operations.dart';
 import 'owner_reviews.dart';
+import 'guest_house_management_repository.dart';
 
 typedef OwnerAlert = ({
   String id,
@@ -17,6 +18,9 @@ typedef OwnerAlert = ({
   OwnerAlertTopic topic,
   DemoBooking? booking,
   String? roomId,
+  String? dealId,
+  bool read,
+  bool persistent,
 });
 
 List<OwnerAlert> ownerAlerts(
@@ -43,6 +47,9 @@ List<OwnerAlert> ownerAlerts(
         topic: topic,
         booking: booking,
         roomId: null,
+        dealId: null,
+        read: property.isAlertRead('${booking.reference}-$event'),
+        persistent: false,
       ));
     }
 
@@ -83,6 +90,9 @@ List<OwnerAlert> ownerAlerts(
         topic: OwnerAlertTopic.property,
         booking: null,
         roomId: block.room,
+        dealId: null,
+        read: property.isAlertRead('${block.id}-complete'),
+        persistent: false,
       ));
     }
   }
@@ -102,6 +112,11 @@ List<OwnerAlert> ownerAlerts(
       topic: OwnerAlertTopic.property,
       booking: null,
       roomId: null,
+      dealId: deal.id,
+      read: property.isAlertRead(
+        '${deal.id}-${expired ? 'expired' : 'expiring'}-${deal.end.millisecondsSinceEpoch}',
+      ),
+      persistent: false,
     ));
   }
   return result.where((alert) => property.alertsEnabled(alert.topic)).toList()
@@ -124,10 +139,24 @@ class OwnerNotifications extends StatefulWidget {
 class _OwnerNotificationsState extends State<OwnerNotifications> {
   bool _unreadOnly = false;
 
-  void _open(OwnerAlert alert) {
+  Future<void> _open(OwnerAlert alert) async {
     final property = widget.property;
     final repository = widget.repository;
-    property.readAlerts([alert.id]);
+    try {
+      if (alert.persistent) {
+        await property.managementRepository?.markNotificationRead(alert.id);
+      } else {
+        await property.readAlerts([alert.id]);
+      }
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Notification state could not be saved.'),
+          ),
+        );
+    }
+    if (!mounted) return;
     if (alert.topic == OwnerAlertTopic.reviews) {
       Navigator.push<void>(
         context,
@@ -153,89 +182,132 @@ class _OwnerNotificationsState extends State<OwnerNotifications> {
     }
   }
 
+  Future<void> _markAllRead(Iterable<OwnerAlert> alerts) async {
+    try {
+      final persistent = alerts.where((alert) => alert.persistent).toList();
+      await widget.property.managementRepository?.markAllNotificationsRead(
+        persistent.map((alert) => alert.id),
+      );
+      await widget.property.readAlerts(
+        alerts.where((alert) => !alert.persistent).map((alert) => alert.id),
+      );
+    } catch (_) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Notifications could not be updated.')),
+        );
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([widget.property, widget.repository]),
-    builder: (context, child) {
-      final alerts = ownerAlerts(
-        widget.property,
-        widget.repository,
-        DateTime.now(),
-      );
-      final unread = alerts
-          .where((alert) => !widget.property.isAlertRead(alert.id))
-          .toList();
-      final visible = _unreadOnly ? unread : alerts;
-      final colors = Theme.of(context).colorScheme;
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('Notifications'),
-          actions: [
-            IconButton(
-              tooltip: 'Mark all as read',
-              onPressed: unread.isEmpty
-                  ? null
-                  : () => widget.property.readAlerts(
-                      unread.map((alert) => alert.id),
-                    ),
-              icon: const Icon(Icons.done_all),
-            ),
-          ],
-        ),
-        body: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Wrap(
-              spacing: 8,
-              children: [
-                ChoiceChip(
-                  label: const Text('All'),
-                  selected: !_unreadOnly,
-                  onSelected: (_) => setState(() => _unreadOnly = false),
-                ),
-                ChoiceChip(
-                  label: Text('Unread (${unread.length})'),
-                  selected: _unreadOnly,
-                  onSelected: (_) => setState(() => _unreadOnly = true),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (visible.isEmpty)
-              ListTile(
-                title: Text(
-                  _unreadOnly ? 'You’re all caught up' : 'No notifications',
-                ),
+  Widget build(
+    BuildContext context,
+  ) => StreamBuilder<List<GuestHouseNotification>>(
+    stream: widget.property.managementRepository?.watchNotifications(),
+    builder: (context, notificationSnapshot) => ListenableBuilder(
+      listenable: Listenable.merge([widget.property, widget.repository]),
+      builder: (context, child) {
+        final stored =
+            notificationSnapshot.data ?? const <GuestHouseNotification>[];
+        final persistentAlerts = stored.map((notification) {
+          final booking = notification.bookingId == null
+              ? null
+              : widget.property
+                    .bookings(widget.repository)
+                    .where((item) => item.reference == notification.bookingId)
+                    .firstOrNull;
+          final topic =
+              OwnerAlertTopic.values
+                  .where((item) => item.name == notification.topic)
+                  .firstOrNull ??
+              OwnerAlertTopic.property;
+          return (
+            id: notification.id,
+            title: notification.title,
+            detail: notification.detail,
+            date: notification.createdAt,
+            topic: topic,
+            booking: booking,
+            roomId: notification.roomId,
+            dealId: notification.dealId,
+            read: notification.read,
+            persistent: true,
+          );
+        });
+        final dynamicAlerts = ownerAlerts(
+          widget.property,
+          widget.repository,
+          DateTime.now(),
+        );
+        final alerts = [...persistentAlerts, ...dynamicAlerts]
+          ..sort((a, b) => b.date.compareTo(a.date));
+        final unread = alerts.where((alert) => !alert.read).toList();
+        final visible = _unreadOnly ? unread : alerts;
+        final colors = Theme.of(context).colorScheme;
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('Notifications'),
+            actions: [
+              IconButton(
+                tooltip: 'Mark all as read',
+                onPressed: unread.isEmpty ? null : () => _markAllRead(unread),
+                icon: const Icon(Icons.done_all),
               ),
-            for (final alert in visible)
-              Card.outlined(
-                color: widget.property.isAlertRead(alert.id)
-                    ? null
-                    : colors.secondaryContainer,
-                child: ListTile(
-                  onTap: () => _open(alert),
-                  leading: CircleAvatar(
-                    child: Icon(switch (alert.topic) {
-                      OwnerAlertTopic.bookings => Icons.event_note_outlined,
-                      OwnerAlertTopic.reminders => Icons.alarm,
-                      OwnerAlertTopic.property => Icons.house_outlined,
-                      OwnerAlertTopic.reviews => Icons.star_outline,
-                    }),
+            ],
+          ),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('All'),
+                    selected: !_unreadOnly,
+                    onSelected: (_) => setState(() => _unreadOnly = false),
                   ),
+                  ChoiceChip(
+                    label: Text('Unread (${unread.length})'),
+                    selected: _unreadOnly,
+                    onSelected: (_) => setState(() => _unreadOnly = true),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (visible.isEmpty)
+                ListTile(
                   title: Text(
-                    alert.title,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                    _unreadOnly ? 'You’re all caught up' : 'No notifications',
                   ),
-                  subtitle: Text(
-                    '${alert.detail}\n${ownerDateTime(context, alert.date)}',
-                  ),
-                  isThreeLine: true,
-                  trailing: const Icon(Icons.chevron_right),
                 ),
-              ),
-          ],
-        ),
-      );
-    },
+              for (final alert in visible)
+                Card.outlined(
+                  color: alert.read ? null : colors.secondaryContainer,
+                  child: ListTile(
+                    onTap: () => _open(alert),
+                    leading: CircleAvatar(
+                      child: Icon(switch (alert.topic) {
+                        OwnerAlertTopic.bookings => Icons.event_note_outlined,
+                        OwnerAlertTopic.reminders => Icons.alarm,
+                        OwnerAlertTopic.property => Icons.house_outlined,
+                        OwnerAlertTopic.reviews => Icons.star_outline,
+                      }),
+                    ),
+                    title: Text(
+                      alert.title,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      '${alert.detail}\n${ownerDateTime(context, alert.date)}',
+                    ),
+                    isThreeLine: true,
+                    trailing: const Icon(Icons.chevron_right),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    ),
   );
 }

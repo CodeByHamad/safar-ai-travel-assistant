@@ -104,11 +104,11 @@ class BookingsTab extends StatefulWidget {
   });
 
   final List<DemoBooking> bookings;
-  final void Function(DemoBooking booking, DemoBookingStatus status)
+  final Future<void> Function(DemoBooking booking, DemoBookingStatus status)
   onStatusChanged;
   final VoidCallback onExplore;
   final String? initialReference;
-  final bool Function(DemoBooking, int, String)? onStayReview;
+  final Future<bool> Function(DemoBooking, int, String)? onStayReview;
 
   @override
   State<BookingsTab> createState() => _BookingsTabState();
@@ -116,7 +116,47 @@ class BookingsTab extends StatefulWidget {
 
 class _BookingsTabState extends State<BookingsTab> {
   _BookingFilter _filter = _BookingFilter.all;
-  late String? _selectedBooking = widget.initialReference;
+
+  @override
+  void initState() {
+    super.initState();
+    final reference = widget.initialReference;
+    if (reference != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final booking = widget.bookings
+            .where((booking) => booking.reference == reference)
+            .firstOrNull;
+        if (booking != null) _openDetails(booking);
+      });
+    }
+  }
+
+  void _openDetails(DemoBooking booking) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (context) => _TravelerBookingDetailsPage(
+          booking: booking,
+          onStatusChanged: widget.onStatusChanged,
+          canReview: widget.onStayReview != null,
+          onPay: (context) => _pay(context, booking),
+          onCancel: (context) async {
+            final confirmed = await confirmBookingCancellation(
+              context,
+              booking,
+            );
+            if (context.mounted && confirmed == true) {
+              await widget.onStatusChanged(
+                booking,
+                DemoBookingStatus.cancelled,
+              );
+            }
+          },
+          onReview: (context) => _reviewStay(context, booking),
+        ),
+      ),
+    );
+  }
 
   Future<void> _reviewStay(BuildContext context, DemoBooking booking) async {
     var rating = 0;
@@ -168,7 +208,8 @@ class _BookingsTabState extends State<BookingsTab> {
       ),
     );
     if (!context.mounted || submit != true) return;
-    final saved = widget.onStayReview?.call(booking, rating, comment) ?? false;
+    final saved =
+        await widget.onStayReview?.call(booking, rating, comment) ?? false;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -181,40 +222,30 @@ class _BookingsTabState extends State<BookingsTab> {
   }
 
   Future<void> _pay(BuildContext context, DemoBooking booking) async {
-    final paid = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Demo payment'),
-        content: Text(
-          '${booking.service}\n\n'
-          '${booking.quantity} × PKR ${booking.unitPrice} per ${booking.unit}\n'
-          '${booking.discount > 0 ? 'Discount: PKR ${booking.discount}\n' : ''}'
-          '${booking.additionalCharges > 0 ? 'Additional charges: PKR ${booking.additionalCharges}\n' : ''}'
-          'Total: PKR ${booking.total}\n\n'
-          'This simulation uses no card details and makes no charge.',
+    if (booking.status != DemoBookingStatus.awaitingPayment) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Payment is available after the service provider approves the booking.',
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Simulate Failure'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Simulate Payment'),
-          ),
-        ],
+      );
+      return;
+    }
+    final paid = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (context) => _TravelerPaymentPage(booking: booking),
       ),
     );
     if (!context.mounted) return;
     if (paid == true) {
-      widget.onStatusChanged(booking, DemoBookingStatus.confirmed);
-      if (booking.status == DemoBookingStatus.confirmed) {
-        showDemoReceipt(context, booking);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('The payment window has closed.')),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Payment is not processed in the app. Contact the service provider to have your transfer verified.',
+          ),
+        ),
+      );
     } else if (paid == false) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Demo payment failed. You can retry.')),
@@ -225,7 +256,6 @@ class _BookingsTabState extends State<BookingsTab> {
   @override
   Widget build(BuildContext context) {
     final dates = MaterialLocalizations.of(context);
-    final colors = Theme.of(context).colorScheme;
     final visible = widget.bookings.where(
       (booking) => switch (_filter) {
         _BookingFilter.all => true,
@@ -284,152 +314,606 @@ class _BookingsTabState extends State<BookingsTab> {
           if (visible.isEmpty) const Text('No bookings in this category.'),
         ],
         for (final booking in visible)
-          Card.outlined(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: booking.details == null
-                      ? const Icon(Icons.event_note_outlined)
-                      : ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: SafarPhoto(
-                            booking.details!.service.image,
-                            width: 58,
-                            height: 52,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                  title: Text(booking.service),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(booking.summary(dates).split('\n').first),
-                      const SizedBox(height: 4),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: booking.status == DemoBookingStatus.confirmed
-                              ? colors.primaryContainer
-                              : colors.secondaryContainer,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          child: Text(booking.status.label),
-                        ),
-                      ),
-                    ],
-                  ),
-                  trailing: Icon(
-                    _selectedBooking == booking.reference
-                        ? Icons.expand_less
-                        : Icons.chevron_right,
-                  ),
-                  onTap: () => setState(() {
-                    _selectedBooking = _selectedBooking == booking.reference
-                        ? null
-                        : booking.reference;
-                  }),
-                ),
-                if (_selectedBooking == booking.reference ||
-                    (_selectedBooking == null &&
-                        booking.status == DemoBookingStatus.confirmed &&
-                        identical(
-                          booking,
-                          visible
-                              .where(
-                                (b) => b.status == DemoBookingStatus.confirmed,
-                              )
-                              .first,
-                        )))
-                  _BookingOverview(booking: booking),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 4,
-                  ),
-                  child: Text(
-                    '${booking.status == DemoBookingStatus.confirmed ? 'Total paid' : 'Booking total'} · PKR ${booking.total}',
-                    style: Theme.of(context).textTheme.labelLarge
-                        ?.copyWith(color: colors.primary),
-                  ),
-                ),
-                if (booking.status == DemoBookingStatus.awaitingPayment &&
-                    booking.paymentDeadline != null)
-                  _PaymentDeadline(deadline: booking.paymentDeadline!),
-                if (booking.rejectionReason case final reason?)
-                  Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Text('Rejection reason: $reason'),
-                  ),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    if (booking.status == DemoBookingStatus.pending &&
-                        !booking.needsOwnerApproval)
-                      TextButton(
-                        onPressed: () => widget.onStatusChanged(
-                          booking,
-                          DemoBookingStatus.awaitingPayment,
-                        ),
-                        child: const Text('Simulate Approval'),
-                      ),
-                    if (booking.status == DemoBookingStatus.awaitingPayment)
-                      FilledButton(
-                        onPressed: () => _pay(context, booking),
-                        child: const Text('Pay Now'),
-                      ),
-                    if (booking.canCancelAt(DateTime.now()))
-                      TextButton(
-                        onPressed: () async {
-                          final confirmed = await confirmBookingCancellation(
-                            context,
-                            booking,
-                          );
-                          if (context.mounted && confirmed == true) {
-                            widget.onStatusChanged(
-                              booking,
-                              DemoBookingStatus.cancelled,
-                            );
-                          }
-                        },
-                        child: const Text('Cancel booking'),
-                      ),
-                    if (booking.hasDemoTicket)
-                      FilledButton.tonal(
-                        onPressed: () => showBookingPass(context, booking),
-                        child: const Text('Booking Pass'),
-                      ),
-                    if (booking.needsOwnerApproval &&
-                        booking.status == DemoBookingStatus.completed &&
-                        booking.review == null &&
-                        widget.onStayReview != null)
-                      OutlinedButton(
-                        onPressed: () => _reviewStay(context, booking),
-                        child: const Text('Review stay'),
-                      ),
-                    if (booking.paidAt != null)
-                      TextButton(
-                        onPressed: () => showDemoReceipt(context, booking),
-                        child: const Text('View Receipt'),
-                      ),
-                  ],
-                ),
-                StayExtensionSlips(booking: booking),
-                if (booking.ownerReviewResponse case final response?)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Guest house response'),
-                    subtitle: Text(response),
-                  ),
-              ],
-            ),
+          _BookingPreviewCard(
+            booking: booking,
+            dates: dates,
+            onTap: () => _openDetails(booking),
           ),
       ],
     );
   }
+}
+
+class _TravelerPaymentPage extends StatelessWidget {
+  const _TravelerPaymentPage({required this.booking});
+
+  final DemoBooking booking;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final deadline = booking.paymentDeadline;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Payment')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [colors.primary, colors.tertiary],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.account_balance_wallet_outlined,
+                  color: Colors.white,
+                  size: 30,
+                ),
+                const SizedBox(height: 22),
+                const Text(
+                  'Amount due',
+                  style: TextStyle(color: Colors.white70),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'PKR ${booking.total}',
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  booking.service,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card.outlined(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Payment summary',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  _paymentAmountRow(
+                    'Booking amount',
+                    booking.unitPrice * booking.quantity,
+                  ),
+                  if (booking.discount > 0)
+                    _paymentAmountRow('Discount', -booking.discount),
+                  if (booking.additionalCharges > 0)
+                    _paymentAmountRow(
+                      'Additional charges',
+                      booking.additionalCharges,
+                    ),
+                  const Divider(height: 22),
+                  _paymentAmountRow('Total due', booking.total, strong: true),
+                ],
+              ),
+            ),
+          ),
+          Card.outlined(
+            child: ListTile(
+              leading: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(Icons.lock_outline, color: colors.primary),
+              ),
+              title: const Text('Secure online payment'),
+              subtitle: Text('Booking reference · ${booking.reference}'),
+              trailing: Icon(
+                Icons.verified_user_outlined,
+                color: colors.primary,
+              ),
+            ),
+          ),
+          if (deadline != null &&
+              booking.status == DemoBookingStatus.awaitingPayment)
+            Card.outlined(
+              child: ListTile(
+                leading: Icon(Icons.timer_outlined, color: colors.tertiary),
+                title: const Text('Payment window'),
+                subtitle: _PaymentDeadline(deadline: deadline),
+              ),
+            ),
+          const SizedBox(height: 8),
+          Text(
+            'Easypaisa checkout is not enabled for this provider yet. Payment will become available here when the provider enables online checkout.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            FilledButton.icon(
+              onPressed: null,
+              icon: const Icon(Icons.account_balance_wallet_outlined),
+              label: const Text('Pay with Easypaisa'),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Widget _paymentAmountRow(String label, int amount, {bool strong = false}) {
+  final textStyle = strong
+      ? const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)
+      : null;
+  return Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(
+      children: [
+        Expanded(child: Text(label, style: textStyle)),
+        Text(amount < 0 ? '− PKR ${-amount}' : 'PKR $amount', style: textStyle),
+      ],
+    ),
+  );
+}
+
+class _BookingPreviewCard extends StatelessWidget {
+  const _BookingPreviewCard({
+    required this.booking,
+    required this.dates,
+    required this.onTap,
+  });
+
+  final DemoBooking booking;
+  final MaterialLocalizations dates;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Card.outlined(
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(13),
+                child: booking.details == null
+                    ? Container(
+                        width: 72,
+                        height: 72,
+                        color: colors.primaryContainer,
+                        child: Icon(
+                          Icons.event_note_outlined,
+                          color: colors.primary,
+                        ),
+                      )
+                    : SafarPhoto(
+                        booking.details!.service.image,
+                        width: 72,
+                        height: 72,
+                        fit: BoxFit.cover,
+                      ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      booking.service,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      booking.summary(dates).split('\n').first,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 7),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: booking.status == DemoBookingStatus.confirmed
+                                ? colors.primaryContainer
+                                : colors.secondaryContainer,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            child: Text(
+                              booking.status.label,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Text(
+                          'PKR ${booking.total}',
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right_rounded, color: colors.primary),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TravelerBookingDetailsPage extends StatefulWidget {
+  const _TravelerBookingDetailsPage({
+    required this.booking,
+    required this.onStatusChanged,
+    required this.canReview,
+    required this.onPay,
+    required this.onCancel,
+    required this.onReview,
+  });
+
+  final DemoBooking booking;
+  final Future<void> Function(DemoBooking, DemoBookingStatus) onStatusChanged;
+  final bool canReview;
+  final Future<void> Function(BuildContext) onPay;
+  final Future<void> Function(BuildContext) onCancel;
+  final Future<void> Function(BuildContext) onReview;
+
+  @override
+  State<_TravelerBookingDetailsPage> createState() =>
+      _TravelerBookingDetailsPageState();
+}
+
+class _TravelerBookingDetailsPageState
+    extends State<_TravelerBookingDetailsPage> {
+  DemoBooking get booking => widget.booking;
+
+  Future<void> _run(Future<void> Function(BuildContext) action) async {
+    await action(context);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final details = booking.details;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Booking Details')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(24),
+            child: SizedBox(
+              height: 230,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (details != null)
+                    SafarPhoto(details.service.image, fit: BoxFit.cover)
+                  else
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [colors.primary, colors.tertiary],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.explore_outlined,
+                        size: 82,
+                        color: Colors.white70,
+                      ),
+                    ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Color(0xE6000000)],
+                        stops: [0.32, 1],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    top: 14,
+                    right: 14,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surface.withValues(alpha: .94),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        booking.status.label,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 20,
+                    right: 20,
+                    bottom: 18,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          details?.service.kind == ReservationKind.car
+                              ? 'CAR RENTAL BOOKING'
+                              : details?.service.kind == ReservationKind.tour
+                              ? 'TRAVEL PACKAGE BOOKING'
+                              : 'YOUR TRIP',
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.2,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          booking.service,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        Text(
+                          'Booking reference · ${booking.reference}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: Colors.white70,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          if (booking.status == DemoBookingStatus.awaitingPayment &&
+              booking.paymentDeadline != null)
+            Card.outlined(
+              child: ListTile(
+                leading: Icon(Icons.timer_outlined, color: colors.tertiary),
+                title: const Text('Complete payment before the timer ends'),
+                subtitle: _PaymentDeadline(deadline: booking.paymentDeadline!),
+              ),
+            ),
+          _BookingOverview(booking: booking),
+          if (details != null)
+            Card.outlined(
+              margin: const EdgeInsets.only(top: 4, bottom: 12),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      details.service.kind == ReservationKind.car
+                          ? 'Renter Details'
+                          : 'Traveler details',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _bookingDetailLine(
+                      context,
+                      Icons.person_outline,
+                      details.service.kind == ReservationKind.car
+                          ? 'Renter name'
+                          : 'Lead traveler',
+                      details.traveler,
+                    ),
+                    if (details.travelerPhone.isNotEmpty)
+                      _bookingDetailLine(
+                        context,
+                        Icons.phone_outlined,
+                        'Phone number',
+                        details.travelerPhone,
+                      ),
+                    if (details.guestCount != null)
+                      _bookingDetailLine(
+                        context,
+                        Icons.groups_outlined,
+                        'Guests',
+                        '${details.guestCount}',
+                      ),
+                    if (details.guideName.isNotEmpty)
+                      _bookingDetailLine(
+                        context,
+                        Icons.badge_outlined,
+                        'Travel guide',
+                        details.guideName,
+                      ),
+                    if (details.requests.isNotEmpty)
+                      _bookingDetailLine(
+                        context,
+                        Icons.chat_bubble_outline,
+                        'Special requests',
+                        details.requests,
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          if (details != null)
+            Card.outlined(
+              child: ListTile(
+                leading: Icon(Icons.policy_outlined, color: colors.primary),
+                title: Text(
+                  details.service.kind == ReservationKind.car
+                      ? 'Rental Terms & Cancellation'
+                      : details.service.kind == ReservationKind.tour
+                      ? 'Package Terms & Cancellation'
+                      : 'Reservation and cancellation policy',
+                ),
+                subtitle: Text(details.service.policy),
+              ),
+            ),
+          if (booking.rejectionReason case final reason?)
+            Card.outlined(
+              child: ListTile(
+                leading: Icon(Icons.info_outline, color: colors.error),
+                title: const Text('Provider response'),
+                subtitle: Text(reason),
+              ),
+            ),
+          if (booking.ownerReviewResponse case final response?)
+            Card.outlined(
+              child: ListTile(
+                leading: Icon(
+                  Icons.rate_review_outlined,
+                  color: colors.primary,
+                ),
+                title: const Text('Guest house response'),
+                subtitle: Text(response),
+              ),
+            ),
+          if (booking.extensions.isNotEmpty)
+            Card.outlined(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: StayExtensionSlips(booking: booking),
+              ),
+            ),
+          const SizedBox(height: 8),
+          if (booking.status == DemoBookingStatus.awaitingPayment)
+            FilledButton.icon(
+              onPressed: () => _run(widget.onPay),
+              icon: const Icon(Icons.account_balance_wallet_outlined),
+              label: const Text('Proceed to Payment'),
+            ),
+          if (booking.canCancelAt(DateTime.now()))
+            OutlinedButton.icon(
+              onPressed: () => _run(widget.onCancel),
+              icon: const Icon(Icons.cancel_outlined),
+              label: const Text('Cancel booking'),
+            ),
+          if (booking.hasDemoTicket)
+            FilledButton.tonalIcon(
+              onPressed: () => showBookingPass(context, booking),
+              icon: const Icon(Icons.qr_code_2_outlined),
+              label: const Text('Generate Booking Slip'),
+            ),
+          if (booking.needsOwnerApproval &&
+              booking.status == DemoBookingStatus.completed &&
+              booking.review == null &&
+              widget.canReview)
+            OutlinedButton.icon(
+              onPressed: () => _run(widget.onReview),
+              icon: const Icon(Icons.star_outline_rounded),
+              label: const Text('Review stay'),
+            ),
+          if (booking.paidAt != null)
+            OutlinedButton.icon(
+              onPressed: () => showDemoReceipt(context, booking),
+              icon: const Icon(Icons.receipt_long_outlined),
+              label: const Text('View Receipt'),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+Widget _bookingDetailLine(
+  BuildContext context,
+  IconData icon,
+  String label,
+  String value,
+) {
+  final theme = Theme.of(context);
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 19, color: theme.colorScheme.primary),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: theme.textTheme.labelMedium),
+              const SizedBox(height: 2),
+              Text(value, style: theme.textTheme.bodyMedium),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 class _PaymentDeadline extends StatefulWidget {
@@ -472,9 +956,17 @@ class _BookingOverview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (booking.details?.service.kind == ReservationKind.car) {
+      return _RentalBookingOverview(booking: booking);
+    }
+    if (booking.details?.service.kind == ReservationKind.tour) {
+      return _TourBookingOverview(booking: booking);
+    }
     final theme = Theme.of(context);
     final localizations = MaterialLocalizations.of(context);
     final details = booking.details;
+    String dateTime(DateTime value) =>
+        '${localizations.formatMediumDate(value)} · ${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(value))}';
     final (start, end) = switch (details?.service.kind) {
       ReservationKind.stay => ('Check in', 'Check out'),
       ReservationKind.car => ('Pick up vehicle', 'Return vehicle'),
@@ -491,7 +983,7 @@ class _BookingOverview extends StatelessWidget {
             (
               Icons.event_available_outlined,
               start,
-              localizations.formatMediumDate(booking.dates.start),
+              dateTime(booking.dates.start),
             ),
             if (details != null)
               (
@@ -499,11 +991,7 @@ class _BookingOverview extends StatelessWidget {
                 details.option,
                 details.specifications.join('\n'),
               ),
-            (
-              Icons.event_busy_outlined,
-              end,
-              localizations.formatMediumDate(booking.dates.end),
-            ),
+            (Icons.event_busy_outlined, end, dateTime(booking.dates.end)),
           ])
             IntrinsicHeight(
               child: Row(
@@ -586,6 +1074,328 @@ class _BookingOverview extends StatelessWidget {
   );
 }
 
+class _RentalBookingOverview extends StatelessWidget {
+  const _RentalBookingOverview({required this.booking});
+
+  final DemoBooking booking;
+
+  String _specification(String prefix, {String fallback = 'Not provided'}) {
+    final details = booking.details;
+    if (details == null) return fallback;
+    for (final item in details.specifications) {
+      if (item.startsWith('$prefix:')) {
+        final value = item.substring(prefix.length + 1).trim();
+        if (value.isNotEmpty) return value;
+      }
+    }
+    return fallback;
+  }
+
+  Widget _amount(BuildContext context, String label, int value) => Row(
+    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    children: [
+      Expanded(child: Text(label)),
+      Text('${value < 0 ? '−' : ''}Rs. ${value.abs()}'),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final localizations = MaterialLocalizations.of(context);
+    final details = booking.details!;
+    String dateTime(DateTime value) =>
+        '${localizations.formatMediumDate(value)} · '
+        '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(value))}';
+    final vehicleInfo = details.specifications.isEmpty
+        ? 'Vehicle details unavailable'
+        : details.specifications.first;
+    final drivingNotes = details.specifications
+        .where((item) => item.startsWith('Bring '))
+        .toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card.outlined(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Rental Itinerary',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _bookingDetailLine(
+                  context,
+                  Icons.directions_car_filled_outlined,
+                  'Vehicle',
+                  booking.service,
+                ),
+                _bookingDetailLine(
+                  context,
+                  Icons.login_rounded,
+                  'Pickup',
+                  '${dateTime(booking.dates.start)}\n${_specification('Pickup')}',
+                ),
+                if (_specification('Pickup map', fallback: '').isNotEmpty)
+                  _bookingDetailLine(
+                    context,
+                    Icons.map_outlined,
+                    'Pickup map',
+                    'Google Maps pin attached',
+                  ),
+                _bookingDetailLine(
+                  context,
+                  Icons.logout_rounded,
+                  'Return',
+                  '${dateTime(booking.dates.end)}\n${_specification('Return')}',
+                ),
+                if (_specification('Return map', fallback: '').isNotEmpty)
+                  _bookingDetailLine(
+                    context,
+                    Icons.map_outlined,
+                    'Return map',
+                    'Google Maps pin attached',
+                  ),
+              ],
+            ),
+          ),
+        ),
+        Card.outlined(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Vehicle Details',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _bookingDetailLine(
+                  context,
+                  Icons.confirmation_number_outlined,
+                  'Booking reference',
+                  booking.reference,
+                ),
+                _bookingDetailLine(
+                  context,
+                  Icons.tune_outlined,
+                  'Vehicle and rental option',
+                  '${details.option}\n$vehicleInfo',
+                ),
+                for (final note in drivingNotes)
+                  _bookingDetailLine(
+                    context,
+                    Icons.info_outline_rounded,
+                    'Important note',
+                    note,
+                  ),
+              ],
+            ),
+          ),
+        ),
+        Card.filled(
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Payment Summary / Receipt',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${booking.quantity} rental day(s) · ${booking.reference}',
+                ),
+                _amount(
+                  context,
+                  'Rental charges',
+                  booking.unitPrice * booking.quantity,
+                ),
+                if (booking.discount > 0)
+                  _amount(context, 'Promotional savings', -booking.discount),
+                if (booking.additionalCharges > 0)
+                  _amount(context, 'Driver service', booking.additionalCharges),
+                const Divider(height: 20),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: _amount(
+                      context,
+                      booking.paidAt == null ? 'Booking Total' : 'Total Paid',
+                      booking.total,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _TourBookingOverview extends StatelessWidget {
+  const _TourBookingOverview({required this.booking});
+
+  final DemoBooking booking;
+
+  Widget _amount(BuildContext context, String label, int value) => Row(
+    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    children: [
+      Expanded(child: Text(label)),
+      Text('${value < 0 ? '−' : ''}Rs. ${value.abs()}'),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final localizations = MaterialLocalizations.of(context);
+    final details = booking.details!;
+    String dateTime(DateTime value) =>
+        '${localizations.formatMediumDate(value)} · '
+        '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(value))}';
+    final departureNote = details.specifications.firstOrNull ?? '';
+    final itinerary = details.specifications.skip(1).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Card.outlined(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Package Itinerary',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                _bookingDetailLine(
+                  context,
+                  Icons.explore_outlined,
+                  'Package',
+                  booking.service,
+                ),
+                _bookingDetailLine(
+                  context,
+                  Icons.departure_board_outlined,
+                  'Departure',
+                  dateTime(booking.dates.start),
+                ),
+                if (departureNote.isNotEmpty)
+                  _bookingDetailLine(
+                    context,
+                    Icons.location_on_outlined,
+                    'Departure details',
+                    departureNote,
+                  ),
+                for (final item in itinerary)
+                  _bookingDetailLine(
+                    context,
+                    item.startsWith('Includes')
+                        ? Icons.check_circle_outline
+                        : Icons.route_outlined,
+                    item.startsWith('Includes') ? 'Included' : 'Journey plan',
+                    item,
+                  ),
+                _bookingDetailLine(
+                  context,
+                  Icons.assignment_return_outlined,
+                  'Return',
+                  dateTime(booking.dates.end),
+                ),
+                _bookingDetailLine(
+                  context,
+                  Icons.groups_outlined,
+                  'Travelers',
+                  '${details.guestCount ?? booking.quantity}',
+                ),
+              ],
+            ),
+          ),
+        ),
+        Card.filled(
+          margin: const EdgeInsets.only(bottom: 12),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Payment Summary / Receipt',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text('${booking.reference} · ${booking.quantity} traveler(s)'),
+                _amount(
+                  context,
+                  'Package charges',
+                  booking.unitPrice * booking.quantity,
+                ),
+                if (booking.discount > 0)
+                  _amount(context, 'Package savings', -booking.discount),
+                if (booking.additionalCharges > 0)
+                  _amount(
+                    context,
+                    'Additional charges',
+                    booking.additionalCharges,
+                  ),
+                const Divider(height: 20),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: colors.primaryContainer,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    child: _amount(
+                      context,
+                      booking.paidAt == null ? 'Booking Total' : 'Total Paid',
+                      booking.total,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 void showDemoReceipt(BuildContext context, DemoBooking booking) {
   showDialog<void>(
     context: context,
@@ -619,6 +1429,7 @@ class ProfileTab extends StatefulWidget {
     required this.onSignOut,
     required this.onSwitchToOwner,
     required this.onSave,
+    this.onPersistSave,
   });
 
   final String name;
@@ -631,6 +1442,7 @@ class ProfileTab extends StatefulWidget {
   final VoidCallback onSignOut;
   final VoidCallback onSwitchToOwner;
   final ValueChanged<String> onSave;
+  final Future<void> Function(String)? onPersistSave;
 
   @override
   State<ProfileTab> createState() => _ProfileTabState();
@@ -640,6 +1452,7 @@ class _ProfileTabState extends State<ProfileTab> {
   final _form = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.name);
   bool _editing = false;
+  bool _saving = false;
 
   void _travelHistory() {
     Navigator.of(context).push<void>(
@@ -783,16 +1596,47 @@ class _ProfileTabState extends State<ProfileTab> {
           ),
           const SizedBox(height: 12),
           FilledButton(
-            onPressed: () {
-              if (!_form.currentState!.validate()) return;
-              widget.onSave(_name.text.trim());
-              FocusScope.of(context).unfocus();
-              setState(() => _editing = false);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Profile saved for this session')),
-              );
-            },
-            child: const Text('Save Profile'),
+            onPressed: _saving
+                ? null
+                : () async {
+                    if (!_form.currentState!.validate()) return;
+                    final name = _name.text.trim();
+                    setState(() => _saving = true);
+                    try {
+                      await widget.onPersistSave?.call(name);
+                      widget.onSave(name);
+                    } catch (_) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Profile could not be saved. Check your connection and try again.',
+                          ),
+                        ),
+                      );
+                      return;
+                    } finally {
+                      if (mounted) setState(() => _saving = false);
+                    }
+                    if (!mounted) return;
+                    FocusScope.of(context).unfocus();
+                    setState(() => _editing = false);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          widget.onPersistSave == null
+                              ? 'Profile saved for this session'
+                              : 'Profile updated',
+                        ),
+                      ),
+                    );
+                  },
+            child: _saving
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Save Profile'),
           ),
         ] else
           OutlinedButton.icon(
@@ -822,7 +1666,7 @@ class _ProfileTabState extends State<ProfileTab> {
           () => _showItems(
             'Saved Trips',
             widget.plans,
-            'Save an itinerary from AI Planner to see it here.',
+            'Save an itinerary from Guide to see it here.',
           ),
         ),
         _action(Icons.event_note_outlined, 'My Bookings', widget.onBookings),
@@ -832,7 +1676,7 @@ class _ProfileTabState extends State<ProfileTab> {
           'Help & Support',
           () => _showItems('Help & Support', const [
             'To request a demo booking, choose a listing in Explore and select your dates.',
-            'To save a trip, draft an itinerary in AI Planner and tap Save Itinerary.',
+            'To save a trip, draft an itinerary in Guide and tap Save Itinerary.',
           ], ''),
         ),
         _action(

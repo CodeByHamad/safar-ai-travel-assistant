@@ -1,11 +1,18 @@
+import '../../core/platform/safar_method_channel.dart';
+
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 
 import '../../core/theme/safar_tokens.dart';
 import '../../core/widgets/safar_logo.dart';
 import '../../core/widgets/safar_photo.dart';
+import '../auth/safar_auth_service.dart';
+import '../auth/user_profile_repository.dart';
+import '../auth/password_reset_dialog.dart';
 
 const _safarNight = Color(0xFF092D2E);
 const _safarMint = Color(0xFFC7FFF0);
@@ -50,7 +57,7 @@ enum SafarRole {
     travelAgency => 'intro_agency',
   };
 
-  bool get hasDemo => this == traveler || this == guestHouse || this == carRent;
+  bool get hasDemo => true;
 }
 
 class SafarWelcome extends StatefulWidget {
@@ -59,18 +66,43 @@ class SafarWelcome extends StatefulWidget {
     required this.onEnter,
     required this.onRegisterGuestHouse,
     required this.onRegisterRentalCompany,
+    required this.onRegisterTravelAgency,
+    required this.onLogin,
+    required this.onTravelerRegister,
+    required this.onGoogleTraveler,
+    this.onAppleTraveler,
+    required this.onPasswordReset,
+    this.incompleteProfile = false,
   });
 
   final void Function(SafarRole role, String? name) onEnter;
   final Future<bool> Function(BuildContext context) onRegisterGuestHouse;
   final Future<bool> Function(BuildContext context) onRegisterRentalCompany;
+  final Future<bool> Function(BuildContext context) onRegisterTravelAgency;
+  final Future<String?> Function({
+    required SafarRole role,
+    required String email,
+    required String password,
+  })
+  onLogin;
+  final Future<String?> Function({
+    required String email,
+    required String password,
+    required String displayName,
+    required String phone,
+  })
+  onTravelerRegister;
+  final Future<String?> Function() onGoogleTraveler;
+  final Future<String?> Function()? onAppleTraveler;
+  final Future<String?> Function(String email) onPasswordReset;
+  final bool incompleteProfile;
 
   @override
   State<SafarWelcome> createState() => _SafarWelcomeState();
 }
 
 class _SafarWelcomeState extends State<SafarWelcome> {
-  static const _storage = MethodChannel('safar/onboarding');
+  static const _storage = SafarMethodChannel('safar/onboarding');
   static const _slides = [
     (
       'Discover Pakistan with Safar',
@@ -142,13 +174,19 @@ class _SafarWelcomeState extends State<SafarWelcome> {
           role: role,
           onRegisterGuestHouse: widget.onRegisterGuestHouse,
           onRegisterRentalCompany: widget.onRegisterRentalCompany,
+          onRegisterTravelAgency: widget.onRegisterTravelAgency,
+          onLogin: widget.onLogin,
+          onTravelerRegister: widget.onTravelerRegister,
+          onGoogleTraveler: widget.onGoogleTraveler,
+          onAppleTraveler: widget.onAppleTraveler,
+          onPasswordReset: widget.onPasswordReset,
           onDemo: role.hasDemo
-              ? () => Navigator.pop(context, const _Entry())
+              ? () => Navigator.pop(context, const _Entry(demo: true))
               : null,
         ),
       ),
     );
-    if (mounted && result != null) widget.onEnter(role, result.name);
+    if (mounted && result?.demo == true) widget.onEnter(role, result!.name);
   }
 
   void _next() {
@@ -460,6 +498,15 @@ class _SafarWelcomeState extends State<SafarWelcome> {
                         ),
                         textAlign: TextAlign.center,
                       ),
+                      if (widget.incompleteProfile)
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            'Your account was created, but profile setup did not finish. Select the same role and submit registration again with the same email to resume.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Color(0xFFFFE1A6)),
+                          ),
+                        ),
                       const SizedBox(height: 6),
                       for (final role in SafarRole.values)
                         _RoleCard(role: role, onTap: () => _chooseRole(role)),
@@ -495,8 +542,9 @@ class _IntroWordmark extends StatelessWidget {
 }
 
 class _Entry {
-  const _Entry({this.name});
+  const _Entry({this.name, this.demo = false});
   final String? name;
+  final bool demo;
 }
 
 class _RoleAccess extends StatelessWidget {
@@ -504,13 +552,49 @@ class _RoleAccess extends StatelessWidget {
     required this.role,
     required this.onRegisterGuestHouse,
     required this.onRegisterRentalCompany,
+    required this.onRegisterTravelAgency,
+    required this.onLogin,
+    required this.onTravelerRegister,
+    required this.onGoogleTraveler,
+    this.onAppleTraveler,
+    required this.onPasswordReset,
     this.onDemo,
   });
 
   final SafarRole role;
   final Future<bool> Function(BuildContext context) onRegisterGuestHouse;
   final Future<bool> Function(BuildContext context) onRegisterRentalCompany;
+  final Future<bool> Function(BuildContext context) onRegisterTravelAgency;
+  final Future<String?> Function({
+    required SafarRole role,
+    required String email,
+    required String password,
+  })
+  onLogin;
+  final Future<String?> Function({
+    required String email,
+    required String password,
+    required String displayName,
+    required String phone,
+  })
+  onTravelerRegister;
+  final Future<String?> Function() onGoogleTraveler;
+  final Future<String?> Function()? onAppleTraveler;
+  final Future<String?> Function(String email) onPasswordReset;
   final VoidCallback? onDemo;
+
+  Future<void> _social(
+    BuildContext context,
+    Future<String?> Function() signIn,
+  ) async {
+    final error = await signIn();
+    if (!context.mounted) return;
+    if (error != null) {
+      _showAuthError(context, error);
+    } else {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+  }
 
   Future<void> _openForm(BuildContext context, {required bool register}) async {
     if (register && role == SafarRole.guestHouse) {
@@ -539,9 +623,43 @@ class _RoleAccess extends StatelessWidget {
       }
       return;
     }
+    if (register && role == SafarRole.travelAgency) {
+      final completed = await onRegisterTravelAgency(context);
+      if (context.mounted && completed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Travel agency registered. Log in with your agency email and password.',
+            ),
+          ),
+        );
+      }
+      return;
+    }
     final result = await Navigator.push<_Entry>(
       context,
-      _accessRoute(context, _AccessForm(role: role, register: register)),
+      _accessRoute(
+        context,
+        _AccessForm(
+          role: role,
+          register: register,
+          onSubmit: (email, password, name, phone) => register
+              ? onTravelerRegister(
+                  email: email,
+                  password: password,
+                  displayName: name,
+                  phone: phone,
+                )
+              : onLogin(role: role, email: email, password: password),
+          onGoogle: role == SafarRole.traveler
+              ? () => _social(context, onGoogleTraveler)
+              : null,
+          onApple: role == SafarRole.traveler && onAppleTraveler != null
+              ? () => _social(context, onAppleTraveler!)
+              : null,
+          onPasswordReset: onPasswordReset,
+        ),
+      ),
     );
     if (context.mounted && result != null) Navigator.pop(context, result);
   }
@@ -551,20 +669,17 @@ class _RoleAccess extends StatelessWidget {
     return _AccessForm(
       role: role,
       register: false,
+      onSubmit: (email, password, _, _) =>
+          onLogin(role: role, email: email, password: password),
       onRegister: () => _openForm(context, register: true),
-      onGoogle: () => _providerNotice(context, 'Google'),
-      onApple: () => _providerNotice(context, 'Apple'),
+      onGoogle: role == SafarRole.traveler
+          ? () => _social(context, onGoogleTraveler)
+          : null,
+      onApple: role == SafarRole.traveler && onAppleTraveler != null
+          ? () => _social(context, onAppleTraveler!)
+          : null,
+      onPasswordReset: onPasswordReset,
       onDemo: onDemo,
-    );
-  }
-
-  void _providerNotice(BuildContext context, String provider) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '$provider sign-in will be available when authentication is connected.',
-        ),
-      ),
     );
   }
 }
@@ -577,14 +692,24 @@ class _AccessForm extends StatefulWidget {
     this.onGoogle,
     this.onApple,
     this.onDemo,
+    required this.onSubmit,
+    this.onPasswordReset,
   });
 
   final SafarRole role;
   final bool register;
   final VoidCallback? onRegister;
-  final VoidCallback? onGoogle;
-  final VoidCallback? onApple;
+  final Future<void> Function()? onGoogle;
+  final Future<void> Function()? onApple;
   final VoidCallback? onDemo;
+  final Future<String?> Function(
+    String email,
+    String password,
+    String name,
+    String phone,
+  )
+  onSubmit;
+  final Future<String?> Function(String email)? onPasswordReset;
 
   @override
   State<_AccessForm> createState() => _AccessFormState();
@@ -595,19 +720,79 @@ class _AccessFormState extends State<_AccessForm> {
   final _name = TextEditingController();
   final _phone = TextEditingController();
   final _business = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
   bool _showPassword = false;
+  bool _submitting = false;
+  String? _error;
 
   @override
   void dispose() {
     _name.dispose();
     _phone.dispose();
     _business.dispose();
+    _email.dispose();
+    _password.dispose();
     super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (!_form.currentState!.validate() || _submitting) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      final error = await widget.onSubmit(
+        _email.text.trim(),
+        _password.text,
+        _name.text.trim(),
+        _phone.text.trim(),
+      );
+      if (!mounted) return;
+      if (error == null) {
+        Navigator.pop(
+          context,
+          _Entry(name: widget.register ? _name.text.trim() : null),
+        );
+      } else {
+        setState(() => _error = error);
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = _authErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _socialSignIn(Future<void> Function() action) async {
+    if (_submitting) return;
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } catch (error) {
+      if (mounted) setState(() => _error = _authErrorMessage(error));
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _resetPassword() async {
+    if (_submitting || widget.onPasswordReset == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => PasswordResetDialog(
+        initialEmail: _email.text.trim(),
+        onSend: widget.onPasswordReset!,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final title = widget.register ? 'Create your account' : 'Welcome back';
     final role = widget.role;
     final businessRole = role != SafarRole.traveler;
     return Scaffold(
@@ -806,6 +991,7 @@ class _AccessFormState extends State<_AccessForm> {
                                     ),
                                   ],
                                   TextFormField(
+                                    controller: _email,
                                     keyboardType: TextInputType.emailAddress,
                                     style: const TextStyle(
                                       color: Colors.white,
@@ -825,6 +1011,7 @@ class _AccessFormState extends State<_AccessForm> {
                                         : 'Enter a valid email address',
                                   ),
                                   TextFormField(
+                                    controller: _password,
                                     obscureText: !_showPassword,
                                     style: const TextStyle(
                                       color: Colors.white,
@@ -859,32 +1046,25 @@ class _AccessFormState extends State<_AccessForm> {
                                     Align(
                                       alignment: AlignmentDirectional.centerEnd,
                                       child: TextButton(
-                                        onPressed: () {},
+                                        onPressed: _submitting
+                                            ? null
+                                            : _resetPassword,
                                         style: TextButton.styleFrom(
                                           foregroundColor: _safarMint,
                                         ),
                                         child: const Text('Forgot password?'),
                                       ),
                                     ),
+                                  if (_error != null)
+                                    Text(
+                                      _error!,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: Color(0xFFFFC2B8),
+                                      ),
+                                    ),
                                   FilledButton.icon(
-                                    onPressed: role.hasDemo
-                                        ? () {
-                                            if (_form.currentState!
-                                                .validate()) {
-                                              Navigator.pop(
-                                                context,
-                                                _Entry(
-                                                  name:
-                                                      widget.register &&
-                                                          role ==
-                                                              SafarRole.traveler
-                                                      ? _name.text.trim()
-                                                      : null,
-                                                ),
-                                              );
-                                            }
-                                          }
-                                        : null,
+                                    onPressed: _submitting ? null : _submit,
                                     icon: Icon(
                                       widget.register
                                           ? Icons.person_add_alt_1_rounded
@@ -927,7 +1107,13 @@ class _AccessFormState extends State<_AccessForm> {
                                       children: [
                                         Expanded(
                                           child: OutlinedButton.icon(
-                                            onPressed: widget.onGoogle,
+                                            onPressed:
+                                                _submitting ||
+                                                    widget.onGoogle == null
+                                                ? null
+                                                : () => _socialSignIn(
+                                                    widget.onGoogle!,
+                                                  ),
                                             icon: const Text(
                                               'G',
                                               style: TextStyle(
@@ -953,7 +1139,13 @@ class _AccessFormState extends State<_AccessForm> {
                                         const SizedBox(width: 10),
                                         Expanded(
                                           child: OutlinedButton.icon(
-                                            onPressed: widget.onApple,
+                                            onPressed:
+                                                _submitting ||
+                                                    widget.onApple == null
+                                                ? null
+                                                : () => _socialSignIn(
+                                                    widget.onApple!,
+                                                  ),
                                             icon: const Icon(
                                               Icons.apple_rounded,
                                               size: 21,
@@ -1011,7 +1203,7 @@ class _AccessFormState extends State<_AccessForm> {
                                   ],
                                   if (!role.hasDemo)
                                     Text(
-                                      'Account setup will be available when ${role.label.toLowerCase()} registration is connected.',
+                                      'Create an account to continue as ${role.label.toLowerCase()}.',
                                       textAlign: TextAlign.center,
                                       style: Theme.of(context)
                                           .textTheme
@@ -1128,6 +1320,53 @@ Route<_Entry> _accessRoute(BuildContext context, Widget page) {
       );
     },
   );
+}
+
+String _authErrorMessage(Object error) {
+  if (error is SelectedRoleMismatchException) {
+    return 'This account belongs to a different Safar role. Choose the role used when you registered.';
+  }
+  if (error is IncompleteSafarProfileException) {
+    return 'Your account profile is incomplete. Please retry registration with the same email or contact support.';
+  }
+  if (error is GoogleTokenUnavailableException) {
+    return 'Google sign-in could not get an authentication token. Try again.';
+  }
+  if (error is ProfileRoleMismatchException) {
+    return 'This account already has a different role and cannot be changed.';
+  }
+  if (error is FirebaseAuthException) {
+    return switch (error.code) {
+      'email-already-in-use' =>
+        'An account with this email already exists. Log in instead.',
+      'invalid-email' => 'Enter a valid email address.',
+      'weak-password' =>
+        'Choose a stronger password with at least 8 characters.',
+      'user-not-found' ||
+      'wrong-password' ||
+      'invalid-credential' => 'Email or password is incorrect.',
+      'network-request-failed' =>
+        'Network error. Check your connection and try again.',
+      'too-many-requests' => 'Too many attempts. Wait a little and try again.',
+      _ => 'Authentication could not be completed. Please try again.',
+    };
+  }
+  if (error is FirebaseException) {
+    if (error.code == 'permission-denied') {
+      return 'Your profile could not be saved because Firestore access was denied. Check the Firebase security rules.';
+    }
+    if (error.code == 'unavailable' || error.code == 'deadline-exceeded') {
+      return 'Network error while saving your profile. Try again; your authentication account can be recovered.';
+    }
+  }
+  if (error is GoogleSignInException) {
+    return googleSignInFailureMessage(error);
+  }
+  return 'Something went wrong. Please try again.';
+}
+
+void _showAuthError(BuildContext context, String message) {
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 
 class _SafarWordmark extends StatelessWidget {

@@ -1,7 +1,9 @@
+import '../../core/platform/safar_method_channel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/widgets/safar_photo.dart';
+import '../auth/registration_cover_uploader.dart';
 import 'owner_demo_data.dart';
 
 class NumberedRoomEditor extends StatefulWidget {
@@ -15,7 +17,7 @@ class NumberedRoomEditor extends StatefulWidget {
 }
 
 class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
-  static const _photos = MethodChannel('safar/room_photos');
+  static const _photos = SafarMethodChannel('safar/room_photos');
   final _form = GlobalKey<FormState>();
   late final _number = TextEditingController(text: widget.room?.roomNumber);
   late final _details = TextEditingController(
@@ -44,6 +46,7 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
   late String? _cover = widget.room?.advertisementPhoto;
   late final List<String> _detailPhotos = [...?widget.room?.photos];
   bool _picking = false;
+  bool _saving = false;
 
   @override
   void dispose() {
@@ -58,7 +61,7 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
           .showSnackBar(SnackBar(content: Text(message)));
 
   Future<void> _pickPhoto({required bool cover}) async {
-    if (_picking || (!cover && _detailPhotos.length >= 4)) return;
+    if (_picking || _saving || (!cover && _detailPhotos.length >= 4)) return;
     setState(() => _picking = true);
     try {
       final path = await _photos.invokeMethod<String>('pickRoomPhoto');
@@ -79,8 +82,8 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
     }
   }
 
-  void _save() {
-    if (_picking || !_form.currentState!.validate()) return;
+  Future<void> _save() async {
+    if (_picking || _saving || !_form.currentState!.validate()) return;
     final roomTotal = widget.property.registeredRoomTotal;
     if (widget.room == null &&
         roomTotal != null &&
@@ -101,26 +104,43 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
     final number = _number.text.trim();
     final existing = widget.room;
     final children = _pooled ? existing!.children.clamp(0, _seats - 1) : 0;
-    widget.property.saveRoom(
-      RoomType(
-        id: existing?.id ?? '',
-        name: _pooled ? existing!.name : '${_category.label} Room $number',
-        roomNumber: number.isEmpty ? null : number,
-        isPooled: _pooled,
-        category: _category,
-        units: existing?.units ?? 1,
-        rate: int.parse(_price.text.trim()),
-        adults: _seats - children,
-        children: children,
-        beds: _pooled ? existing!.beds : '$_seats-seater',
-        description: _details.text.trim(),
-        amenities: _amenityOptions.where(_amenities.contains).join(', '),
-        policies: existing?.policies ?? 'Follow the property’s house policies.',
-        photos: List.unmodifiable(_detailPhotos),
-        advertisementPhoto: _cover,
-        active: existing?.active ?? true,
-      ),
-    );
+    setState(() => _saving = true);
+    try {
+      await widget.property.saveRoom(
+        RoomType(
+          id: existing?.id ?? '',
+          name: _pooled ? existing!.name : '${_category.label} Room $number',
+          roomNumber: number.isEmpty ? null : number,
+          isPooled: _pooled,
+          category: _category,
+          units: existing?.units ?? 1,
+          rate: int.parse(_price.text.trim()),
+          adults: _seats - children,
+          children: children,
+          beds: _pooled ? existing!.beds : '$_seats-seater',
+          description: _details.text.trim(),
+          amenities: _amenityOptions.where(_amenities.contains).join(', '),
+          policies:
+              existing?.policies ?? 'Follow the property’s house policies.',
+          photos: List.unmodifiable(_detailPhotos),
+          advertisementPhoto: _cover,
+          active: existing?.active ?? true,
+        ),
+      );
+    } on RegistrationCoverException catch (error) {
+      if (mounted) _message(error.message);
+      return;
+    } catch (_) {
+      if (mounted) {
+        _message(
+          'Room details could not be saved to your account. Check your connection and retry.',
+        );
+      }
+      return;
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+    if (!mounted) return;
     Navigator.pop(context);
   }
 
@@ -329,9 +349,9 @@ class _NumberedRoomEditorState extends State<NumberedRoomEditor> {
         child: SafeArea(
           minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
           child: FilledButton.icon(
-            onPressed: _picking ? null : _save,
+            onPressed: _picking || _saving ? null : _save,
             icon: const Icon(Icons.check),
-            label: const Text('Save Room'),
+            label: Text(_saving ? 'Saving room…' : 'Save Room'),
           ),
         ),
       ),

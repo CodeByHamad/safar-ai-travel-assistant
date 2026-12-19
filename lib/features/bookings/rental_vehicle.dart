@@ -9,6 +9,12 @@ class RentalVehicle {
     required this.fuel,
     required this.selfDrive,
     this.chauffeurCharge,
+    this.ownerUid,
+    this.companyName = '',
+    this.location = '',
+    this.description = '',
+    this.photos = const [],
+    this.category = '',
   });
 
   final String id;
@@ -20,6 +26,10 @@ class RentalVehicle {
   final String fuel;
   final bool selfDrive;
   final int? chauffeurCharge;
+  final String? ownerUid;
+  final String companyName, location, description;
+  final List<String> photos;
+  final String category;
 
   bool get hasDriver => chauffeurCharge != null;
   String get specifications => '$seats seats · $transmission · $fuel';

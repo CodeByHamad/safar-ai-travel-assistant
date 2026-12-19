@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "505023405885",
+    "project_id": "safar-travel-assistant",
+    "storage_bucket": "safar-travel-assistant.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:505023405885:android:ac99dbfb6578f4b7efef54",
+        "android_client_info": {
+          "package_name": "com.example.safar_ai"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "505023405885-n9rokt5m50rr44cusetpiipa229igj1i.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.safar_ai",
+            "certificate_hash": "423b144aea5c22586759d472ab816005f3fb6209"
+          }
+        },
+        {
+          "client_id": "505023405885-au7uu3e58ql94pcemcku54c3erer204q.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAgRrib-FsnQX0CVtjZnPoUG5FdL6anKtI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "505023405885-au7uu3e58ql94pcemcku54c3erer204q.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

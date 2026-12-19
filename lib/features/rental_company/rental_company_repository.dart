@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
 
+import '../auth/registration_cover_uploader.dart';
+import 'rental_company_firestore_repository.dart';
 import 'rental_company_models.dart';
 
 class RentalCompanyRepository extends ChangeNotifier {
@@ -229,6 +232,7 @@ class RentalCompanyRepository extends ChangeNotifier {
         body: 'Ayesha Khan requested a Toyota Prado.',
         time: now,
         icon: Icons.event_available_outlined,
+        bookingId: 'SF-24081',
       ),
       RentalNotification(
         id: 'n2',
@@ -236,6 +240,7 @@ class RentalCompanyRepository extends ChangeNotifier {
         body: 'Omar Siddiqui is due to return the Land Cruiser.',
         time: now.subtract(const Duration(hours: 2)),
         icon: Icons.key_outlined,
+        bookingId: 'SF-24076',
       ),
       RentalNotification(
         id: 'n3',
@@ -243,6 +248,7 @@ class RentalCompanyRepository extends ChangeNotifier {
         body: 'Toyota Land Cruiser is approaching its service interval.',
         time: now.subtract(const Duration(days: 1)),
         icon: Icons.build_outlined,
+        vehicleId: 'v1',
       ),
     ];
   }
@@ -264,6 +270,7 @@ class RentalCompanyRepository extends ChangeNotifier {
   );
   String get companyName => company.name;
   String get location => company.location;
+  String? get ownerUid => _management?.ownerUid;
   double get rating => company.rating;
   int get reviews => company.reviews;
   late final List<RentalVehicle> vehicles;
@@ -273,6 +280,119 @@ class RentalCompanyRepository extends ChangeNotifier {
   late final List<RentalNotification> notifications;
   final Map<String, VehicleInspection> handovers = {};
   final Map<String, VehicleInspection> returns = {};
+  RentalCompanyFirestoreRepository? _management;
+  Future<void> _persistenceQueue = Future<void>.value();
+  bool _persistenceFailed = false;
+
+  void attachManagementRepository(RentalCompanyFirestoreRepository repository) {
+    _management = repository;
+  }
+
+  void restorePersistentData(RentalCompanyData data) {
+    vehicles
+      ..clear()
+      ..addAll(data.vehicles);
+    bookings
+      ..clear()
+      ..addAll(data.bookings);
+    maintenance
+      ..clear()
+      ..addAll(data.maintenance);
+    campaigns
+      ..clear()
+      ..addAll(data.campaigns);
+    notifications
+      ..clear()
+      ..addAll(data.notifications);
+    if (data.workingHours != null) company.workingHours = data.workingHours!;
+    handovers.clear();
+    returns.clear();
+    for (final entry in data.inspections.entries) {
+      if (entry.key.startsWith('handover:')) {
+        handovers[entry.value.bookingId] = entry.value;
+      } else if (entry.key.startsWith('return:')) {
+        returns[entry.value.bookingId] = entry.value;
+      }
+    }
+    company.fleetSize = vehicles.length;
+    notifyListeners();
+  }
+
+  void restoreWalkInSettings({required String account, String? qr}) {
+    company.walkInAccount = account;
+    company.walkInBankQr = qr;
+    notifyListeners();
+  }
+
+  void restoreBookings(Iterable<RentalBooking> values) {
+    for (final booking in values) {
+      if (booking.source != RentalBookingSource.online ||
+          booking.status != RentalBookingStatus.pending)
+        continue;
+      final id = 'request_${booking.id}';
+      if (notifications.any((item) => item.id == id)) continue;
+      final notification = RentalNotification(
+        id: id,
+        title: 'New booking request',
+        body:
+            '${booking.customer} requested ${maybeVehicle(booking.vehicleId)?.name ?? 'a vehicle'}.',
+        time: DateTime.now(),
+        icon: Icons.event_available_outlined,
+        bookingId: booking.id,
+      );
+      notifications.insert(0, notification);
+      _persist((repo) => repo.saveNotification(notification));
+    }
+    bookings
+      ..clear()
+      ..addAll(values);
+    notifyListeners();
+  }
+
+  void restoreVehicles(Iterable<RentalVehicle> values) {
+    vehicles
+      ..clear()
+      ..addAll(values);
+    company.fleetSize = vehicles.length;
+    notifyListeners();
+  }
+
+  void _persist(
+    Future<void> Function(RentalCompanyFirestoreRepository) action,
+  ) {
+    final management = _management;
+    if (management == null) return;
+    _persistenceFailed = false;
+    _persistenceQueue = _persistenceQueue
+        .then((_) => action(management))
+        .catchError((Object error, StackTrace stack) {
+          _persistenceFailed = true;
+          debugPrint('Rental company data could not be persisted: $error');
+        });
+  }
+
+  Future<bool> flushPersistence() async {
+    await _persistenceQueue;
+    return !_persistenceFailed;
+  }
+
+  String vehicleSaveErrorMessage(Object error) {
+    if (error is RegistrationCoverException) return error.message;
+    if (error is FirebaseException) {
+      return switch (error.code) {
+        'permission-denied' => 'Firestore denied the vehicle save. Sign in as the rental company owner and retry.',
+        'unauthenticated' => 'Your session expired. Sign in again and retry.',
+        'object-not-found' =>
+          'The selected image is no longer available on this device.',
+        'canceled' => 'Image upload was canceled. Select the photos again.',
+        'quota-exceeded' => 'Image storage quota was exceeded.',
+        'unavailable' || 'deadline-exceeded' => 'Firebase is temporarily unavailable. Check your connection and retry.',
+        _ => 'Firebase could not save the vehicle (${error.code}).',
+      };
+    }
+    return 'Vehicle details could not be saved. Try again.';
+  }
+
   int _id = 100;
   String nextId(String prefix) => '$prefix${_id++}';
 
@@ -361,10 +481,47 @@ class RentalCompanyRepository extends ChangeNotifier {
         body: '${b.customer} · ${v.name}',
         time: DateTime.now(),
         icon: Icons.check_circle_outline,
+        bookingId: b.id,
       ),
     );
+    _persist((repo) async {
+      await repo.updateBooking(b);
+      await repo.saveVehicle(v);
+      await repo.saveNotification(notifications.first);
+    });
     notifyListeners();
     return true;
+  }
+
+  Future<bool> acceptPersisted(String id) async {
+    final store = _management;
+    if (store == null) return accept(id);
+    final saved = await store.approveBooking(id);
+    if (saved) {
+      final b = booking(id);
+      if (b != null) {
+        b.status = RentalBookingStatus.awaitingPayment;
+        b.paymentStatus = 'Awaiting payment';
+        maybeVehicle(b.vehicleId)?.status = RentalVehicleStatus.reserved;
+      }
+      notifyListeners();
+    }
+    return saved;
+  }
+
+  Future<bool> verifyPayment(String id) async {
+    final store = _management;
+    if (store == null) return false;
+    final saved = await store.verifyBookingPayment(id);
+    if (saved) {
+      final b = booking(id);
+      if (b != null) {
+        b.status = RentalBookingStatus.confirmed;
+        b.paymentStatus = 'Paid';
+      }
+      notifyListeners();
+    }
+    return saved;
   }
 
   void reject(String id) {
@@ -372,6 +529,11 @@ class RentalCompanyRepository extends ChangeNotifier {
     if (b == null) return;
     b.status = RentalBookingStatus.rejected;
     _refreshVehicle(b.vehicleId);
+    _persist((repo) async {
+      await repo.updateBooking(b);
+      final v = maybeVehicle(b.vehicleId);
+      if (v != null) await repo.saveVehicle(v);
+    });
     notifyListeners();
   }
 
@@ -380,6 +542,11 @@ class RentalCompanyRepository extends ChangeNotifier {
     if (b == null) return;
     b.status = RentalBookingStatus.cancelled;
     _refreshVehicle(b.vehicleId);
+    _persist((repo) async {
+      await repo.updateBooking(b);
+      final v = maybeVehicle(b.vehicleId);
+      if (v != null) await repo.saveVehicle(v);
+    });
     notifyListeners();
   }
 
@@ -387,7 +554,8 @@ class RentalCompanyRepository extends ChangeNotifier {
     (b) =>
         b.id != excluding &&
         b.vehicleId == candidate.vehicleId &&
-        (b.status == RentalBookingStatus.confirmed ||
+        (b.status == RentalBookingStatus.awaitingPayment ||
+            b.status == RentalBookingStatus.confirmed ||
             b.status == RentalBookingStatus.active) &&
         candidate.start.isBefore(b.end) &&
         b.start.isBefore(candidate.end),
@@ -400,7 +568,8 @@ class RentalCompanyRepository extends ChangeNotifier {
     final bookingConflict = bookings.any(
       (booking) =>
           booking.vehicleId == vehicleId &&
-          (booking.status == RentalBookingStatus.confirmed ||
+          (booking.status == RentalBookingStatus.awaitingPayment ||
+              booking.status == RentalBookingStatus.confirmed ||
               booking.status == RentalBookingStatus.active) &&
           start.isBefore(booking.end) &&
           booking.start.isBefore(end),
@@ -472,8 +641,14 @@ class RentalCompanyRepository extends ChangeNotifier {
         body: '$cleanName · ${vehicle.name}',
         time: DateTime.now(),
         icon: Icons.assignment_ind_outlined,
+        bookingId: booking.id,
       ),
     );
+    _persist((repo) async {
+      await repo.saveBooking(booking);
+      await repo.saveVehicle(vehicle);
+      await repo.saveNotification(notifications.first);
+    });
     notifyListeners();
     return booking;
   }
@@ -489,7 +664,9 @@ class RentalCompanyRepository extends ChangeNotifier {
       v.status =
           bookings.any(
             (b) =>
-                b.vehicleId == id && b.status == RentalBookingStatus.confirmed,
+                b.vehicleId == id &&
+                (b.status == RentalBookingStatus.confirmed ||
+                    b.status == RentalBookingStatus.awaitingPayment),
           )
           ? RentalVehicleStatus.reserved
           : RentalVehicleStatus.available;
@@ -504,6 +681,11 @@ class RentalCompanyRepository extends ChangeNotifier {
     b.handoverNotes = inspection.notes;
     b.status = RentalBookingStatus.active;
     vehicle(b.vehicleId).status = RentalVehicleStatus.rented;
+    _persist((repo) async {
+      await repo.updateBooking(b);
+      await repo.saveVehicle(vehicle(b.vehicleId));
+      await repo.saveInspection(inspection, handover: true);
+    });
     notifyListeners();
     return true;
   }
@@ -541,7 +723,8 @@ class RentalCompanyRepository extends ChangeNotifier {
         : bookings.any(
             (other) =>
                 other.vehicleId == v.id &&
-                other.status == RentalBookingStatus.confirmed,
+                (other.status == RentalBookingStatus.confirmed ||
+                    other.status == RentalBookingStatus.awaitingPayment),
           )
         ? RentalVehicleStatus.reserved
         : RentalVehicleStatus.available;
@@ -553,8 +736,16 @@ class RentalCompanyRepository extends ChangeNotifier {
         body: '${v.name} has been checked in.',
         time: DateTime.now(),
         icon: Icons.assignment_turned_in_outlined,
+        bookingId: id,
+        vehicleId: v.id,
       ),
     );
+    _persist((repo) async {
+      await repo.updateBooking(b);
+      await repo.saveVehicle(v);
+      await repo.saveInspection(inspection, handover: false);
+      await repo.saveNotification(notifications.first);
+    });
     notifyListeners();
     return true;
   }
@@ -563,7 +754,8 @@ class RentalCompanyRepository extends ChangeNotifier {
     final day = DateUtils.dateOnly(record.date);
     final conflict = bookings.any((booking) {
       if (booking.vehicleId != record.vehicleId ||
-          (booking.status != RentalBookingStatus.confirmed &&
+          (booking.status != RentalBookingStatus.awaitingPayment &&
+              booking.status != RentalBookingStatus.confirmed &&
               booking.status != RentalBookingStatus.active)) {
         return false;
       }
@@ -574,6 +766,10 @@ class RentalCompanyRepository extends ChangeNotifier {
     if (conflict) return false;
     maintenance.add(record);
     vehicle(record.vehicleId).status = RentalVehicleStatus.maintenance;
+    _persist((repo) async {
+      await repo.saveMaintenance(record);
+      await repo.saveVehicle(vehicle(record.vehicleId));
+    });
     notifyListeners();
     return true;
   }
@@ -586,31 +782,46 @@ class RentalCompanyRepository extends ChangeNotifier {
     v.lastServiceOdometer = maintenance[i].odometer;
     if (!maintenance.any((m) => m.vehicleId == v.id && m.status != 'Completed'))
       _refreshVehicle(v.id);
+    _persist((repo) async {
+      await repo.saveMaintenance(maintenance[i]);
+      await repo.saveVehicle(v);
+    });
     notifyListeners();
   }
 
-  void addVehicle(RentalVehicle v) {
-    vehicles.add(v);
-    notifyListeners();
-  }
+  String newVehicleId() => _management?.newVehicleId() ?? nextId('v');
 
-  void updateVehicle(RentalVehicle v) {
-    final i = vehicles.indexWhere((x) => x.id == v.id);
-    if (i >= 0) {
+  Future<void> saveVehicle(RentalVehicle v) {
+    final management = _management;
+    final save = _persistenceQueue.then((_) async {
+      final existing = maybeVehicle(v.id);
       final hasReservation = bookings.any(
         (b) =>
             b.vehicleId == v.id &&
-            (b.status == RentalBookingStatus.confirmed ||
+            (b.status == RentalBookingStatus.awaitingPayment ||
+                b.status == RentalBookingStatus.confirmed ||
                 b.status == RentalBookingStatus.active),
       );
-      if (hasReservation &&
+      if (existing != null &&
+          hasReservation &&
           v.status != RentalVehicleStatus.rented &&
           v.status != RentalVehicleStatus.reserved) {
-        v.status = vehicles[i].status;
+        v.status = existing.status;
       }
-      vehicles[i] = v;
-    }
-    notifyListeners();
+      final saved = management == null ? v : await management.saveVehicle(v);
+      final index = vehicles.indexWhere((item) => item.id == saved.id);
+      if (index < 0) {
+        vehicles.add(saved);
+      } else {
+        vehicles[index] = saved;
+      }
+      company.fleetSize = vehicles.length;
+      notifyListeners();
+    });
+    _persistenceQueue = save.catchError((Object error, StackTrace stack) {
+      debugPrint('Vehicle save failed: $error');
+    });
+    return save;
   }
 
   void setVehicleStatus(String id, RentalVehicleStatus status) {
@@ -620,12 +831,14 @@ class RentalCompanyRepository extends ChangeNotifier {
         bookings.any(
           (b) =>
               b.vehicleId == id &&
-              (b.status == RentalBookingStatus.confirmed ||
+              (b.status == RentalBookingStatus.awaitingPayment ||
+                  b.status == RentalBookingStatus.confirmed ||
                   b.status == RentalBookingStatus.active),
         )) {
       return;
     }
     v.status = status;
+    _persist((repo) => repo.saveVehicle(v));
     notifyListeners();
   }
 
@@ -643,6 +856,7 @@ class RentalCompanyRepository extends ChangeNotifier {
     company.address = address;
     company.description = description;
     company.workingHours = hours;
+    _persist((repo) => repo.saveCompanyProfile(company));
     notifyListeners();
   }
 
@@ -654,12 +868,20 @@ class RentalCompanyRepository extends ChangeNotifier {
     company.ownerName = name.trim();
     company.ownerEmail = email.trim();
     company.ownerPhone = phone.trim();
+    _persist((repo) => repo.saveCompanyProfile(company));
     notifyListeners();
   }
 
   void saveWalkInPaymentDetails(String account, String? qr) {
     company.walkInAccount = account.trim();
     company.walkInBankQr = qr;
+    _persist((repo) async {
+      company.walkInBankQr = await repo.saveWalkInPaymentDetails(
+        account.trim(),
+        qr,
+      );
+      notifyListeners();
+    });
     notifyListeners();
   }
 
@@ -692,37 +914,31 @@ class RentalCompanyRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  void addCampaign(RentalCampaign c) {
-    campaigns.add(c);
-    notifyListeners();
-  }
+  String newCampaignId() => _management?.newCampaignId() ?? nextId('c');
 
-  void updateCampaign(
-    RentalCampaign c, {
-    required String title,
-    required String description,
-    required int discount,
-    required String image,
-    required List<String> vehicleTypes,
-    required DateTime start,
-    required DateTime end,
-    required bool active,
-  }) {
-    c.title = title;
-    c.description = description;
-    c.discount = discount;
-    c.image = image;
-    c.vehicleTypes = List<String>.of(vehicleTypes);
-    c.start = start;
-    c.end = end;
-    c.active = active;
-    notifyListeners();
+  Future<void> saveCampaign(RentalCampaign campaign) {
+    final management = _management;
+    final save = _persistenceQueue.then((_) async {
+      if (management != null) await management.saveCampaign(campaign);
+      final index = campaigns.indexWhere((item) => item.id == campaign.id);
+      if (index < 0) {
+        campaigns.add(campaign);
+      } else {
+        campaigns[index] = campaign;
+      }
+      notifyListeners();
+    });
+    _persistenceQueue = save.catchError((Object error) {
+      debugPrint('Campaign save failed: $error');
+    });
+    return save;
   }
 
   void toggleCampaign(String id) {
     for (final c in campaigns) {
       if (c.id == id) {
         c.active = !c.active;
+        _persist((repo) => repo.saveCampaign(c));
         notifyListeners();
         return;
       }
@@ -731,18 +947,21 @@ class RentalCompanyRepository extends ChangeNotifier {
 
   void removeCampaign(String id) {
     campaigns.removeWhere((c) => c.id == id);
+    _persist((repo) => repo.deleteCampaign(id));
     notifyListeners();
   }
 
   void markRead(String id) {
     final n = notifications.firstWhere((x) => x.id == id);
     n.read = true;
+    _persist((repo) => repo.markNotificationRead(id));
     notifyListeners();
   }
 
   void markAllRead() {
     for (final n in notifications) {
       n.read = true;
+      _persist((repo) => repo.markNotificationRead(n.id));
     }
     notifyListeners();
   }
