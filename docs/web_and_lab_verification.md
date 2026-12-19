@@ -49,4 +49,6 @@ Release target: https://github.com/CodeByHamad/safar-ai-travel-assistant/release
 - APK SHA-256: `3d97b680b78fc9ebfb9f0a4ec0d60df627cb05d54dc4c4fd19a7100e95955335`.
 - The installed debug update contains the mobile Google-navigation fix. Actual sign-in using the user's Google account remains pending their hands-on test; no credentials were requested or submitted by automation.
 
-The release APK is attached to tag `v1.0.0` when publication finishes. It uses the existing development signing key, not a production Play Store key.
+The release APK is **published** under tag `v1.0.0`: [Download Safar-v1.0.0.apk](https://github.com/CodeByHamad/safar-ai-travel-assistant/releases/download/v1.0.0/Safar-v1.0.0.apk). GitHub reports state `uploaded`, size 89,170,321 bytes, and the exact SHA-256 listed above. It uses the existing development signing key, not a production Play Store key.
+
+A real published provider cover also returned HTTP 200 with `Access-Control-Allow-Origin: *`, confirming the image CDN permits browser rendering. No private records were published by this check.
