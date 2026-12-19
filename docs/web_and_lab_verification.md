@@ -39,4 +39,14 @@ Pages target: https://codebyhamad.github.io/safar-ai-travel-assistant/
 
 Release target: https://github.com/CodeByHamad/safar-ai-travel-assistant/releases/tag/v1.0.0
 
-Final hosted-site and APK publication results are recorded after those operations finish. The university APK uses the existing development signing key, not a production Play Store key.
+### Final verification
+
+- GitHub Actions run [50521834660](https://github.com/CodeByHamad/safar-ai-travel-assistant/actions/runs/50521834660) completed successfully: dependencies, all 27 focused tests, final web compilation, artifact upload and Pages deployment passed on a clean Linux runner.
+- Chrome tested the actual public Pages URL. Role selection, login/reset validation, Google account-popup launch, cancellation and subsequent demo navigation worked with no captured JavaScript exceptions. Google's popup emitted its usual cross-origin window-close warning; the tested cancellation flow still completed.
+- Final focused analysis of the new platform/auth files and tests: **no issues found**.
+- Final release APK build succeeded in 593.7 seconds. APK size: **89,170,321 bytes**. Package `com.example.safar_ai`, version `1.0.0` (code 1), minimum Android API 24; ABIs `arm64-v8a`, `armeabi-v7a`, `x86_64`.
+- Android `apksigner verify` succeeded. The development signing SHA-1 matches the Android SHA-1 registered in Firebase, so no certificate mismatch was found.
+- APK SHA-256: `3d97b680b78fc9ebfb9f0a4ec0d60df627cb05d54dc4c4fd19a7100e95955335`.
+- The installed debug update contains the mobile Google-navigation fix. Actual sign-in using the user's Google account remains pending their hands-on test; no credentials were requested or submitted by automation.
+
+The release APK is attached to tag `v1.0.0` when publication finishes. It uses the existing development signing key, not a production Play Store key.
