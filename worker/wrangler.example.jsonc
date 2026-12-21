@@ -6,7 +6,7 @@
     "FIREBASE_PROJECT_ID": "safar-travel-assistant",
     "IMAGEKIT_URL_ENDPOINT": "https://ik.imagekit.io/safarapp2026",
     "IMAGEKIT_PUBLIC_KEY": "replace-with-imagekit-public-key",
-    "ALLOWED_ORIGINS": "https://codebyhamad.github.io,http://localhost:7357,http://127.0.0.1:7357"
+    "ALLOWED_ORIGINS": "https://tasneem-zafar.github.io,https://codebyhamad.github.io,http://localhost:7357,http://127.0.0.1:7357"
   },
   "ai": {"binding": "AI"},
   "d1_databases": [{

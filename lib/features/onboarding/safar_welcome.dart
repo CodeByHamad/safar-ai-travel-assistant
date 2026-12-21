@@ -1,4 +1,5 @@
 import '../../core/platform/safar_method_channel.dart';
+import '../../core/config/safar_build.dart';
 
 import 'dart:ui';
 
@@ -57,7 +58,7 @@ enum SafarRole {
     travelAgency => 'intro_agency',
   };
 
-  bool get hasDemo => true;
+  bool get hasDemo => safarDemoEnabled;
 }
 
 class SafarWelcome extends StatefulWidget {

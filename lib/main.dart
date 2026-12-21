@@ -22,6 +22,7 @@ import 'features/bookings/booking_model.dart';
 import 'features/bookings/firestore_stay_booking_repository.dart';
 import 'features/bookings/firestore_rental_booking_repository.dart';
 import 'features/guest_house_owner/owner_demo_data.dart';
+import 'core/config/safar_build.dart';
 import 'features/guest_house_owner/owner_property.dart';
 import 'features/guest_house_owner/guest_house_room_repository.dart';
 import 'features/guest_house_owner/guest_house_directory_repository.dart';
@@ -126,16 +127,19 @@ class _SafarAppState extends State<SafarApp> {
 
   void _changeAppearance(ThemeMode mode) => setState(() => _appearance = mode);
 
-  void _enter(SafarRole role, String? name) => setState(() {
-    _demoSession = true;
-    _role = switch (role) {
-      SafarRole.guestHouse => _DemoRole.owner,
-      SafarRole.carRent => _DemoRole.rentalCompany,
-      SafarRole.travelAgency => _DemoRole.travelAgency,
-      SafarRole.traveler => _DemoRole.traveler,
-    };
-    _travelerName = name ?? '';
-  });
+  void _enter(SafarRole role, String? name) {
+    if (!safarDemoEnabled) return;
+    setState(() {
+      _demoSession = true;
+      _role = switch (role) {
+        SafarRole.guestHouse => _DemoRole.owner,
+        SafarRole.carRent => _DemoRole.rentalCompany,
+        SafarRole.travelAgency => _DemoRole.travelAgency,
+        SafarRole.traveler => _DemoRole.traveler,
+      };
+      _travelerName = name ?? '';
+    });
+  }
 
   SafarUserRole _userRole(SafarRole role) => switch (role) {
     SafarRole.traveler => SafarUserRole.traveler,

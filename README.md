@@ -1,137 +1,137 @@
-﻿# Safar - Travel Assistant
+﻿# Safar — Travel Assistant
 
-A Flutter travel app connecting travelers with guest houses, rental companies and travel agencies. A Mobile Computing university project using Firebase Authentication, Cloud Firestore and Cloudflare Workers.
+A Flutter application that connects travelers with guest houses, rental-car companies and travel agencies. Safar brings service discovery, booking requests, provider approval and booking records into one application for Android and the web.
 
-- **Live web app:** https://codebyhamad.github.io/safar-ai-travel-assistant/
-- **Android APK release:** https://github.com/CodeByHamad/safar-ai-travel-assistant/releases/tag/v1.0.0
-- **Repository:** https://github.com/CodeByHamad/safar-ai-travel-assistant
-- **UI branch:** https://github.com/CodeByHamad/safar-ai-travel-assistant/tree/feature-ui
+[Open the web app](https://tasneem-zafar.github.io/safar-travel-assistant/) · [Download the Android APK](https://github.com/Tasneem-zafar/safar-travel-assistant/releases/latest/download/Safar-v1.1.0.apk) · [Release notes](https://github.com/Tasneem-zafar/safar-travel-assistant/releases/latest)
 
-## Features
+## What Safar does
 
-| Role | Main workflows |
+| Account | Main workflows |
 | --- | --- |
-| Traveler | Search stays, vehicles and packages; booking requests/status; deals; completed-booking reviews; Guide; maps and weather |
-| Guest House | Rooms/images, maintenance, deals, invitations, reservations, stays, walk-ins and receipts |
-| Rental Company | Fleet/images, availability, campaigns, rentals, walk-ins and receipts |
-| Travel Agency | Packages/images, deals, trip bookings, guest lists, departures, walk-ins and receipts |
+| Traveler | Find rooms, vehicles and tour packages; browse provider deals; request bookings; track approval and payment status; download eligible booking receipts with QR codes; submit eligible reviews; edit a personal profile. |
+| Guest House | Manage rooms and photos, availability, maintenance, deals, booking requests, stays, walk-in registrations and receipts. |
+| Rental Company | Manage a fleet and vehicle photos, rentals, maintenance, campaigns, booking requests, walk-in registrations and receipts. |
+| Travel Agency | Manage tour packages and photos, deals, trip bookings, departures, guest lists, walk-in registrations and receipts. |
 
-Email/password supports all roles. Google sign-in supports Travelers. Apple code requires external configuration. Forgot Password sends Firebase reset-email links.
+The web interface uses a navigation drawer and adapts to laptop and smaller browser windows. Android uses a floating navigation bar. Home recommendations display two cards per row, and the greeting uses the signed-in traveler's saved name.
 
-## Responsive design and profile editing
+## Live data and accounts
 
-Laptop browsers use a persistent sidebar; smaller browser windows use a menu drawer. Android uses a floating glass tab bar, Cupertino-style search and Inter typography with Safar's teal identity. Intro text is centered and Replay Intro is removed.
+The published web app and Android release disable the development demo entry point. Sign in or register for the appropriate role to use Firebase-backed records. Listings, availability and booking records depend on what providers have actually published; an empty catalog is not replaced with invented listings.
 
-Traveler profiles support saved names, contact phone numbers and profile photos. Email changes require Firebase verification and, when required, recent sign-in. No passwords are stored in Firestore. The Guest House Owner demo shortcut is removed from the Traveler profile.
+- Firebase Authentication manages accounts. Email/password supports the four roles; Google sign-in is available for Travelers.
+- Cloud Firestore stores account profiles, business profiles and the implemented booking and management records.
+- An authenticated Cloudflare Worker handles ImageKit image uploads. Private image-service credentials remain on the server.
+- A booking request requires provider approval before the payment stage. Receipt/QR availability follows the existing payment-confirmation checks.
+- The Guide feature uses an external AI service. Its guidance is separate from the provider catalog and is not proof of a reservation, payment or verified business claim.
 
-| Laptop home | Profile editor |
+No account password, private signing key or administrator credential is included in this repository. Live records are protected by the project's authentication and security rules; publishing this source does not make private account documents public.
+
+## Interface previews
+
+These are screenshots of the running application. Intro and login screens are shown here without exposing customer accounts or booking records.
+
+| Introduction | Traveler sign-in |
 | --- | --- |
-| ![Laptop sidebar](docs/screenshots/traveler-desktop.png) | ![Profile editor with sample data](docs/screenshots/edit-profile-desktop.png) |
+| ![Safar introduction](docs/screenshots/intro-mobile.png) | ![Traveler login](docs/screenshots/traveler-login.png) |
 
-| Centered intro on mobile | Centered intro on desktop |
-| --- | --- |
-| ![Mobile intro](docs/screenshots/intro-mobile.png) | ![Desktop intro](docs/screenshots/intro-desktop.png) |
+Earlier development screenshots and verification notes remain in [docs](docs/). Some historical dashboard screenshots use explicitly labeled sample data and are not evidence of live bookings.
 
-See [implementation and verification](docs/premium_responsive_upgrade.md). Inter is bundled under the [SIL Open Font License](assets/fonts/Inter-OFL.txt), with no runtime font download.
+## Technology
 
-## Screenshots
-
-Actual browser screenshots. Dashboard screenshots use the explicitly selectable **Explore demo** mode and sample data, not live customer bookings.
-
-The `feature-ui` change adds a branded browser loading screen, visible progress, reduced-motion support and a retry action. It waits for Flutter's first frame before revealing the app.
-
-![Safar browser launch screen](docs/screenshots/web-launch.png)
-
-| Role selection | Traveler login |
-| --- | --- |
-| ![Role selection](docs/screenshots/role-selection.png) | ![Traveler login](docs/screenshots/traveler-login.png) |
-
-| Traveler | Guest House |
-| --- | --- |
-| ![Traveler demo](docs/screenshots/traveler-home.png) | ![Guest house demo](docs/screenshots/guest-house-dashboard.png) |
-
-| Rental Company | Travel Agency |
-| --- | --- |
-| ![Rental demo](docs/screenshots/rental-dashboard.png) | ![Agency demo](docs/screenshots/agency-dashboard.png) |
-
-## Architecture
-
-Flutter/Dart and Material UI; Firebase Auth/Firestore; authenticated Cloudflare Worker/ImageKit uploads; Workers AI Guide; OpenStreetMap/Flutter Map, Nominatim, OSRM and Open-Meteo. Android platform channels have browser adapters for photos, contact actions and PDF downloads.
+- **Application:** Flutter and Dart; shared Android/web code, responsive layouts and bundled Inter typography.
+- **Identity and data:** Firebase Authentication and Cloud Firestore.
+- **Images:** Cloudflare Workers and ImageKit.
+- **Travel tools:** Flutter Map/OpenStreetMap, Nominatim, OSRM and Open-Meteo integrations.
+- **Receipts:** PDF generation and booking QR codes, with Android and browser downloads.
+- **Delivery:** GitHub Actions and GitHub Pages; downloadable APK through GitHub Releases.
 
 ```text
-lib/core/                 Theme, widgets and platform adapters
-lib/features/auth/        Authentication and user/business profiles
-lib/features/traveler/    Search, details, Guide, maps and weather
-lib/features/bookings/    Reservations, repositories and receipts
-lib/features/guest_house_owner/
-lib/features/rental_company/
-lib/features/travel_agency/
-web/                      Browser runner
-worker/                   Backend source, migrations and tests
-test/                     Flutter and security-rule tests
-docs/                     Setup, verification and screenshots
+lib/
+  core/                         Configuration, theme, widgets and platform adapters
+  features/
+    auth/                       Accounts and user/business profiles
+    traveler/                   Discovery, provider details, Guide, maps and weather
+    bookings/                   Booking models, flows, persistence and receipts
+    guest_house_owner/          Guest-house management
+    rental_company/             Rental-company management
+    travel_agency/              Travel-agency management
+worker/                         Cloudflare Worker source, migrations and tests
+web/                            Browser entry point and application manifest
+android/                        Android runner and native integrations
+test/                           Flutter, repository and security tests
+docs/                           Setup notes, verification records and screenshots
+.github/workflows/              Automated web testing and deployment
 ```
 
 ## Run locally
 
-Use **Flutter 3.47.3 / Dart 3.13.3**, Chrome for web and a configured Android SDK for Android.
+The CI configuration pins Flutter **3.47.3**. Install a compatible Flutter SDK, Chrome for web development, and the Android SDK for Android builds.
 
 ```bash
+git clone https://github.com/Tasneem-zafar/safar-travel-assistant.git
+cd safar-travel-assistant
 flutter pub get
 flutter devices
-flutter run -d DEVICE_ID --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
 ```
 
-Replace `DEVICE_ID` with your connected phone. For web:
+Use your device identifier in place of `DEVICE_ID`:
 
 ```bash
-flutter run -d chrome --web-port=7357 --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
+flutter run -d DEVICE_ID --dart-define=SAFAR_ENABLE_DEMO=false --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
 ```
 
-Additional deployment hosts must be explicitly allowed by Firebase Authentication and Worker CORS. Local port 7357 and the Pages origin are configured. Deployed camera/GPS requires HTTPS and permission.
-
-### Backend setup
-
-Firebase project: `safar-travel-assistant`; Android package: `com.example.safar_ai`. Public client configuration is in `lib/firebase_options.dart` and `android/app/google-services.json`. Access still requires authentication and security rules. For independent development, use your own Firebase project, generate FlutterFire configuration, enable providers, register the Android signing SHA-1 and review/deploy the supplied rules.
-
-See [Worker setup](worker/README.md), [social sign-in setup](docs/authentication_social_setup.md), and [traveler feature notes](docs/traveler_live_upgrade.md). Keep private ImageKit credentials in Cloudflare secrets. Do not commit private credentials, local deployment state or signing keys. Firebase client API keys are public identifiers, not administrator credentials.
-
-## Build and deployment
-
-[Pages workflow](.github/workflows/pages.yml) tests and deploys web on pushes to `main` or manual dispatch. The `feature-ui` branch contains the browser launch-screen improvement.
+For a local browser:
 
 ```bash
-flutter build web --release --base-href=/safar-ai-travel-assistant/ --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
-flutter build apk --release --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
+flutter run -d chrome --web-port=7357 --dart-define=SAFAR_ENABLE_DEMO=false --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
 ```
 
-Outputs: `build/web/` and `build/app/outputs/flutter-apk/app-release.apk`. The university APK uses the project's development signing configuration, not a Play Store production key. Different signing certificates must be registered for Google login; replacing an app with a differently signed APK can require uninstalling it and losing local data.
+Omitting `SAFAR_ENABLE_DEMO=false` enables the existing development-only demo entry points. The published workflow explicitly disables them.
+
+### Backend configuration
+
+The existing Firebase project is `safar-travel-assistant`; the Android application ID is `com.example.safar_ai`. Firebase client identifiers are present for application initialization and are not administrator credentials.
+
+For an independent deployment, configure your own Firebase project, generate FlutterFire configuration, enable the required sign-in providers, register your Android signing-certificate fingerprints and review the included Firestore/Storage rules. Add your web host to Firebase Authentication's authorized domains and the Worker's exact CORS origin allowlist.
+
+Keep ImageKit private keys and other backend secrets in Cloudflare secret storage. Do not place secrets in Dart, `--dart-define` values, screenshots or Git history. See [Worker setup](worker/README.md), [authentication setup](docs/authentication_social_setup.md) and the example [Worker configuration](worker/wrangler.example.jsonc).
+
+## Build and publish
+
+[The Pages workflow](.github/workflows/pages.yml) runs the focused Flutter regression suite, tests the public-build configuration, builds the release web application and deploys it to GitHub Pages.
+
+```bash
+flutter build web --release --base-href=/safar-travel-assistant/ --dart-define=SAFAR_ENABLE_DEMO=false --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
+flutter build apk --release --dart-define=SAFAR_ENABLE_DEMO=false --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
+```
+
+Outputs are `build/web/` and `build/app/outputs/flutter-apk/app-release.apk`. This academic Android distribution uses the existing development signing configuration. A Play Store release needs a separately managed production signing key and matching Firebase configuration.
 
 ## Verification
 
 ```bash
 flutter analyze
 flutter test test/premium_profile_test.dart test/premium_intro_test.dart test/premium_dashboard_test.dart test/authentication_upgrade_test.dart test/social_navigation_test.dart test/web_platform_test.dart test/traveler_live_features_test.dart test/travel_agency_backend_test.dart test/traveler_booking_slip_test.dart
+flutter test --dart-define=SAFAR_ENABLE_DEMO=false test/published_build_test.dart
 node --test worker/test/registration-cover.test.mjs worker/test/travel.test.mjs
 ```
 
-CI runs the focused suite above. Older UI tests also exist; passing focused tests does not claim every historical test passes. Security-rule tests require local emulators. Automated tests do not prove actual Google account access or reset-email delivery.
+Focused regression checks are not a claim that every historical UI test passes. Emulator security tests require the local Firebase emulators. Real account sign-in, email delivery, uploads and complete booking journeys require authenticated acceptance tests; a successful build alone does not verify those external services.
 
-## Known limitations
+## Current limitations
 
-- No connected payment gateway or real in-app Easypaisa/JazzCash transfer. Development/manual confirmation remains.
-- Apple authentication requires Apple Developer/Firebase setup. No native iPhone runner is configured.
-- Real authentication, uploads and booking operations need hands-on account acceptance testing.
-- Staff invitations alone do not grant authenticated staff access. Push delivery is not configured.
-- Provider contact publication is owner-controlled; private records are not bulk-published.
-- Guide/travel APIs depend on external services and quotas. Provider GPS pins are not verified building-level coordinates. Routing has no traffic, voice or background navigation.
-- Browser downloads follow browser settings. Calling needs a compatible dialer. Camera/GPS needs permission.
-- This is an academic prototype with remaining lint findings and production acceptance work.
+- **Payments:** no connected merchant gateway or automatic Easypaisa/JazzCash transfer. Development/manual provider confirmation remains; the app must not be presented as processing real in-app wallet transfers.
+- **Apple sign-in:** external Apple Developer/Firebase configuration is still required. A native iPhone runner is not configured.
+- **Staff and notifications:** staff invitations do not by themselves provision authenticated staff access; persistent in-app notifications are separate from push delivery.
+- **Maps and weather:** external services have availability and quota limits. Provider GPS pins need verification; routing does not include live traffic, voice guidance or background navigation.
+- **Privacy:** providers control publication of contact details. Private contacts and account records are not bulk-published for this release.
+- **Production readiness:** this is an academic project with remaining lint findings and service acceptance work, not a claim of an independently audited production system.
 
-## Lab submission
+## Project links
 
-1. Repository: https://github.com/CodeByHamad/safar-ai-travel-assistant
-2. Live app: https://codebyhamad.github.io/safar-ai-travel-assistant/
-3. APK release: https://github.com/CodeByHamad/safar-ai-travel-assistant/releases/tag/v1.0.0
+- Repository: https://github.com/Tasneem-zafar/safar-travel-assistant
+- Live web application: https://tasneem-zafar.github.io/safar-travel-assistant/
+- Android releases: https://github.com/Tasneem-zafar/safar-travel-assistant/releases
 
-Inspect the commit history and `feature-ui` branch for the meaningful commits and UI change.
+The existing development history is preserved. Inter is bundled under the [SIL Open Font License](assets/fonts/Inter-OFL.txt). Other services and dependencies retain their respective licenses and terms.

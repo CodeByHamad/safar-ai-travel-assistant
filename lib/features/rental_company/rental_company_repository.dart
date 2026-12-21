@@ -286,6 +286,16 @@ class RentalCompanyRepository extends ChangeNotifier {
 
   void attachManagementRepository(RentalCompanyFirestoreRepository repository) {
     _management = repository;
+    // Never retain sample data (or the previous owner's records) while loading
+    // a real account, including when the network request subsequently fails.
+    vehicles.clear();
+    bookings.clear();
+    maintenance.clear();
+    campaigns.clear();
+    notifications.clear();
+    handovers.clear();
+    returns.clear();
+    company.fleetSize = 0;
   }
 
   void restorePersistentData(RentalCompanyData data) {
