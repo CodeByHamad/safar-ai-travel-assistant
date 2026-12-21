@@ -222,6 +222,14 @@ class _TravelerHomeState extends State<TravelerHome> {
   late String _name = widget.initialName;
   String? _bookingFocus;
 
+  @override
+  void didUpdateWidget(covariant TravelerHome oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialName != widget.initialName) {
+      _name = widget.initialName;
+    }
+  }
+
   void _selectTab(int tab) => setState(() => _tab = tab);
 
   Future<BookingExit?> _requestBooking(
@@ -916,7 +924,7 @@ class _TravelerHomeState extends State<TravelerHome> {
               ),
             if (_tab == 0) ...[
               Text(
-                'Hello, Traveler!',
+                'Hello, ${_name.trim().isEmpty ? 'Traveler' : _name.trim()}!',
                 style: Theme.of(context).textTheme.titleLarge
                     ?.copyWith(fontWeight: FontWeight.w800),
               ),
@@ -1087,10 +1095,11 @@ class _TravelerHomeState extends State<TravelerHome> {
                 const Text('No services match your search.'),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final columns = constraints.maxWidth >= 1000
+                  final columns = _tab == 0
+                      ? 2
+                      : constraints.maxWidth >= 1000
                       ? 3
-                      : constraints.maxWidth >= 680 ||
-                            (_tab == 0 && constraints.maxWidth >= 340)
+                      : constraints.maxWidth >= 680
                       ? 2
                       : 1;
                   final width =
@@ -1278,11 +1287,20 @@ class _ListingCard extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    listing.name,
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  SizedBox(
+                    height: 40,
+                    child: Text(
+                      listing.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
                   ),
-                  Text(listing.location),
+                  Text(
+                    listing.location,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   const SizedBox(height: 4),
                   ProviderRating(
                     ownerUid:
@@ -1295,9 +1313,14 @@ class _ListingCard extends StatelessWidget {
                         ? ReservationKind.car
                         : ReservationKind.tour,
                   ),
-                  Text(
-                    listing.price,
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  SizedBox(
+                    height: 40,
+                    child: Text(
+                      listing.price,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
                 ],
               ),

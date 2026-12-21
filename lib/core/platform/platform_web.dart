@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'dart:js_interop';
 
 import 'package:flutter/services.dart';
@@ -42,7 +43,10 @@ Future<dynamic> invokePlatform(
         message: 'Booking details are missing.',
       );
     }
-    final bytes = await buildReceiptPdf(arguments);
+    final prepared = arguments['pdfBytes'];
+    final bytes = prepared is Uint8List
+        ? prepared
+        : await buildReceiptPdf(arguments);
     final safeId = '${arguments['bookingId'] ?? 'booking'}'.replaceAll(
       RegExp(r'[^A-Za-z0-9_-]'),
       '_',

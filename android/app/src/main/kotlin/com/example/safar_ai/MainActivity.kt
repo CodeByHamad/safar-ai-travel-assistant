@@ -162,97 +162,38 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun saveTravelerSlip(details: Map<*, *>): String {
-        val rows = details["rows"] as? List<*> ?: error("Receipt details are missing.")
-        val bytes = details["qrPng"] as? ByteArray ?: error("Booking QR is missing.")
-        val qr = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            ?: error("Booking QR could not be decoded.")
-        val document = PdfDocument()
-        val ink = Color.rgb(24, 45, 54)
-        val teal = Color.rgb(0, 125, 121)
-        val paint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG)
-        var pageNumber = 1
-        var page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
-        var y = 0f
-        fun drawText(value: String, top: Float, size: Float, color: Int, bold: Boolean): Float {
-            paint.textSize = size
-            paint.color = color
-            paint.typeface = Typeface.create("sans-serif", if (bold) Typeface.BOLD else Typeface.NORMAL)
-            val layout = android.text.StaticLayout.Builder.obtain(value, 0, value.length, paint, 499)
-                .setIncludePad(false).build()
-            page.canvas.save()
-            page.canvas.translate(48f, top)
-            layout.draw(page.canvas)
-            page.canvas.restore()
-            return layout.height.toFloat()
+        // Flutter generates the same sectioned receipt PDF for Android and web.
+        val bytes = details["pdfBytes"] as? ByteArray ?: error("Receipt PDF is missing.")
+        check(bytes.size > 5 && String(bytes.copyOfRange(0, 5), Charsets.US_ASCII) == "%PDF-") {
+            "Receipt PDF is invalid."
         }
-        fun header() {
-            page.canvas.drawColor(Color.WHITE)
-            y = 35f
-            y += drawText("Safar • Booking Slip", y, 22f, teal, true) + 10f
-            y += drawText(details["bookingId"]?.toString().orEmpty(), y, 11f, ink, false) + 16f
-        }
-        fun nextPage() {
-            document.finishPage(page)
-            pageNumber += 1
-            page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, pageNumber).create())
-            header()
-        }
-        try {
-            header()
-            page.canvas.drawBitmap(qr, null, RectF(225f, y, 370f, y + 145f), Paint(Paint.FILTER_BITMAP_FLAG))
-            y += 165f
-            for (entry in rows) {
-                val row = entry as? Map<*, *> ?: continue
-                // Wrap complete values across pages instead of truncating guest notes.
-                val label = row["label"]?.toString().orEmpty()
-                val value = row["value"]?.toString().orEmpty()
-                paint.textSize = 11f
-                paint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-                val wrapped = android.text.StaticLayout.Builder.obtain(value, 0, value.length, paint, 499)
-                    .setIncludePad(false).build()
-                val lines = (0 until wrapped.lineCount).map { line ->
-                    value.substring(wrapped.getLineStart(line), wrapped.getLineEnd(line)).trimEnd()
-                }
-                if (y > 750f) nextPage()
-                y += drawText(label, y, 10f, teal, true) + 5f
-                for (line in lines) {
-                    if (y > 780f) nextPage()
-                    y += drawText(line, y, 11f, ink, false) + 3f
-                }
-                y += 10f
+        val tag = details["bookingId"]?.toString().orEmpty().replace(Regex("[^A-Za-z0-9_-]"), "")
+        val name = "Safar_Booking_$tag.pdf"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Safar")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            document.finishPage(page)
-            val tag = details["bookingId"]?.toString().orEmpty().replace(Regex("[^A-Za-z0-9_-]"), "")
-            val name = "Safar_Booking_$tag.pdf"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Safar")
-                    put(MediaStore.MediaColumns.IS_PENDING, 1)
-                }
-                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: error("Could not create receipt file.")
-                try {
-                    contentResolver.openOutputStream(uri)?.use { document.writeTo(it) }
-                        ?: error("Could not save receipt.")
-                    contentResolver.update(uri, ContentValues().apply {
-                        put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    }, null, null)
-                } catch (error: Exception) {
-                    contentResolver.delete(uri, null, null)
-                    throw error
-                }
-                return name
+            val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: error("Could not create receipt file.")
+            try {
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                    ?: error("Could not save receipt.")
+                contentResolver.update(uri, ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }, null, null)
+            } catch (error: Exception) {
+                contentResolver.delete(uri, null, null)
+                throw error
             }
-            val directory = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Safar").apply { mkdirs() }
-            val target = File(directory, name)
-            target.outputStream().use { document.writeTo(it) }
-            return target.absolutePath
-        } finally {
-            qr.recycle()
-            document.close()
+            return name
         }
+        val directory = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "Safar").apply { mkdirs() }
+        val target = File(directory, name)
+        target.outputStream().use { it.write(bytes) }
+        return target.absolutePath
     }
 
     private fun saveGuestHouseSlip(details: Map<*, *>): String {
