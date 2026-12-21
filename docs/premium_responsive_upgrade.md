@@ -21,11 +21,15 @@ Demo edits are explicitly labeled session-only. Browser screenshot tests use dem
 
 ## Verification
 
-- The initial focused regression run passed 38 tests, including responsive drawer/native-tab behavior, centered intros, profile UID isolation, verified-email synchronization and recent-login recovery.
+- The expanded local focused regression run passed 42 tests, including narrow native dashboards for all four roles with bundled Inter, responsive drawer/native-tab behavior, centered intros, profile UID isolation, verified-email synchronization and recent-login recovery. A subsequent 10-test profile run also passed, including the added return-to-profile refresh regression.
+- The final focused suite passed in [GitHub Actions](https://github.com/CodeByHamad/safar-ai-travel-assistant/actions/runs/50735212941), followed by a successful release web build and Pages deployment for commit `5058bf1`. This does not claim that historical tests expecting removed controls pass.
+- Flutter analysis finished with no errors, six existing warnings and 178 total warning/informational diagnostics; nonfatal warning/info flags were used.
 - Five Worker test groups passed, with added avatar allowed/denied cases: no authentication, incomplete profile, unsupported MIME, oversized content and attempted client owner selection.
 - Worker deployment: `ab0c710d-5831-474f-bd87-6d8022aa4e85`.
 - Local release web build succeeded with Inter bundled.
 - Chrome checked the centered intros, Replay removal, laptop navigation, small-browser menu navigation, profile field edits and local photo preview/save. The final flow captured no JavaScript exceptions.
-- All three business dashboards rendered in Chrome at laptop and phone-browser sizes without captured JavaScript exceptions. A visual check found the oversized guest-house tile issue; its fixed-height adjustment is included in the final source.
+- The published site was checked in Chrome: centered intros, Replay removal, laptop navigation, small-browser menu navigation and demo profile field/photo editing passed without captured JavaScript exceptions. All three business dashboards also rendered at laptop and phone-browser sizes without captured JavaScript exceptions. The corrected fixed-height guest-house grid was visually checked on the deployed site.
+- The final debug APK built successfully in 404.1 seconds. Gradle emitted existing Java native-access and Kotlin-plugin migration warnings.
+- ADB installed the APK on the connected Infinix device successfully using `install -r`, preserving existing app data.
 
-Final native dashboard tests, analysis, Android installation and public-site deployment results are recorded after those checks finish. Actual production avatar upload and email verification still need the user's own authenticated acceptance test. No private credentials or account data were used in screenshots.
+Actual production avatar upload and email verification still need the user's own authenticated acceptance test. No private credentials or account data were used in screenshots. The existing `v1.0.0` release and tag were preserved.
