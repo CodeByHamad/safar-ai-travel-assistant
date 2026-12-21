@@ -135,6 +135,14 @@ async function firestoreDocument(projectId, token, collection, uid) {
   return fields;
 }
 
+export async function authorizeProfilePhoto(projectId, { uid, token }) {
+  const user = await firestoreDocument(projectId, token, 'users', uid);
+  if (user?.uid?.stringValue !== uid || user.profileStatus?.stringValue !== 'complete' ||
+      !['traveler', 'guestHouse', 'carRental', 'travelAgency'].includes(user.role?.stringValue)) {
+    throw new ApiError(403, 'profile_photo_not_allowed');
+  }
+}
+
 export async function authorizeAgencyMedia(projectId, { uid, token }) {
   const user = await firestoreDocument(projectId, token, 'users', uid);
   if (user?.uid?.stringValue !== uid || user.role?.stringValue !== 'travelAgency' ||

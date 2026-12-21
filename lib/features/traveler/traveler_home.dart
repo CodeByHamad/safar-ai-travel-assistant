@@ -1,3 +1,5 @@
+import '../../core/widgets/safar_search_field.dart';
+import '../../core/widgets/safar_adaptive_scaffold.dart';
 import 'safar_guide.dart';
 import 'provider_reviews.dart';
 import 'provider_banner_carousel.dart';
@@ -830,7 +832,8 @@ class _TravelerHomeState extends State<TravelerHome> {
         bannerListings.add(listing);
     }
     final destination = _destinations[_category];
-    return Scaffold(
+    return SafarAdaptiveScaffold(
+      workspace: 'Traveler',
       appBar: AppBar(
         title: _tab == 0
             ? Row(children: [const SafarLogo(height: 38)])
@@ -937,10 +940,10 @@ class _TravelerHomeState extends State<TravelerHome> {
                 ],
               ),
               const SizedBox(height: 14),
-              TextField(
+              SafarSearchField(
                 key: const ValueKey('traveler-home-search'),
                 controller: _serviceSearch,
-                textInputAction: TextInputAction.search,
+                placeholder: 'Search stays, cars and packages',
                 onChanged: (value) => setState(() {
                   _query = value;
                   _category = ServiceType.all;
@@ -950,38 +953,12 @@ class _TravelerHomeState extends State<TravelerHome> {
                   _tab = 1;
                   _category = ServiceType.all;
                 }),
-                decoration: InputDecoration(
-                  hintText: 'Search stays, cars, packages\u2026',
-                  filled: true,
-                  fillColor: Theme.of(context).colorScheme.surfaceContainerLow,
-                  prefixIcon: const Icon(Icons.search_rounded),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.arrow_forward_rounded),
-                    onPressed: () => setState(() {
-                      _tab = 1;
-                      _query = _serviceSearch.text;
-                      _category = ServiceType.all;
-                    }),
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 17),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(20),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
               ),
             ] else
-              TextField(
+              SafarSearchField(
                 controller: _serviceSearch,
+                placeholder: 'Search destinations and services',
                 onChanged: (value) => setState(() => _query = value),
-                textInputAction: TextInputAction.search,
-                decoration: InputDecoration(
-                  hintText: 'Search destinations and services',
-                  prefixIcon: const Icon(Icons.search),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                ),
               ),
             const SizedBox(height: 12),
             SingleChildScrollView(
@@ -1110,14 +1087,17 @@ class _TravelerHomeState extends State<TravelerHome> {
                 const Text('No services match your search.'),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  final useTwoColumns =
-                      _tab == 0 && constraints.maxWidth >= 320;
-                  final width = useTwoColumns
-                      ? (constraints.maxWidth - 10) / 2
-                      : constraints.maxWidth;
+                  final columns = constraints.maxWidth >= 1000
+                      ? 3
+                      : constraints.maxWidth >= 680 ||
+                            (_tab == 0 && constraints.maxWidth >= 340)
+                      ? 2
+                      : 1;
+                  final width =
+                      (constraints.maxWidth - 16 * (columns - 1)) / columns;
                   return Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
+                    spacing: 16,
+                    runSpacing: 16,
                     children: [
                       for (final listing in _results)
                         SizedBox(

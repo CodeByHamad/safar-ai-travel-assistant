@@ -37,6 +37,9 @@ jobs:
         run: >-
           flutter test
           test/authentication_upgrade_test.dart
+          test/premium_profile_test.dart
+          test/premium_intro_test.dart
+          test/premium_dashboard_test.dart
           test/social_navigation_test.dart
           test/web_platform_test.dart
           test/traveler_live_features_test.dart

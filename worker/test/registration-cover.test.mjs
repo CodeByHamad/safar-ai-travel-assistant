@@ -80,6 +80,7 @@ test('registration cover routes enforce role, owner, file metadata, retries and 
   const rentalOwner = await token('rental-owner');
   const agencyOwner = await token('agency-owner');
   let expectedPath;
+  let avatarOwner = 'traveler';
   let format = 'jpeg';
   let inspectedFileId = 'ik_good';
   let forwarded = 0;
@@ -102,7 +103,7 @@ test('registration cover routes enforce role, owner, file metadata, retries and 
       return Response.json({ fields: {
         uid: { stringValue: uid },
         role: { stringValue: uid === 'agency-owner' ? 'travelAgency' : uid === 'rental-owner' ? 'carRental' : uid === 'traveler' ? 'traveler' : 'guestHouse' },
-        profileStatus: { stringValue: ['already-complete', 'room-owner', 'rental-owner', 'agency-owner'].includes(uid) ? 'complete' : 'pending' },
+        profileStatus: { stringValue: ['already-complete', 'room-owner', 'rental-owner', 'agency-owner', 'traveler'].includes(uid) ? 'complete' : 'pending' },
       } });
     }
     if (url.endsWith('/details')) {
@@ -116,7 +117,10 @@ test('registration cover routes enforce role, owner, file metadata, retries and 
       assert.equal(options.body.get('overwriteFile'), 'false');
       assert.equal(options.body.get('useUniqueFileName'), 'false');
       const path = `${options.body.get('folder')}/${options.body.get('fileName')}`;
-      if (path.startsWith('/safar/agency-')) {
+      if (path.startsWith('/safar/profiles/')) {
+        assert.ok(path.startsWith('/safar/profiles/' + Buffer.from(avatarOwner).toString('base64url') + '/account/avatar-'));
+        expectedPath = path;
+      } else if (path.startsWith('/safar/agency-')) {
         assert.ok(path.includes('/' + Buffer.from('agency-owner').toString('base64url') + '/'));
         expectedPath = path;
       } else if (path.startsWith('/safar/rooms/')) {
@@ -265,4 +269,18 @@ test('registration cover routes enforce role, owner, file metadata, retries and 
       assert.equal((await response.json()).url,env.IMAGEKIT_URL_ENDPOINT+expectedPath);
     }
   }
+  const avatar = (bearer, path='/v1/media/profile/avatar', type='image/jpeg', extra={}) => handleRequest(new Request(origin + path, {
+    method:'POST', headers:{...(bearer ? {Authorization:'Bearer ' + bearer} : {}), 'Content-Type':type, ...extra}, body:Uint8Array.of(0xff,0xd8,0xff),
+  }), env);
+  assert.equal((await avatar(null)).status,401);
+  assert.equal((await avatar(ownerToken)).status,403); // Incomplete owner profile.
+  assert.equal((await avatar(travelerToken, '/v1/media/profile/room-owner/avatar')).status,404);
+  assert.equal((await avatar(travelerToken, '/v1/media/profile/avatar', 'image/svg+xml')).status,415);
+  assert.equal((await avatar(travelerToken, '/v1/media/profile/avatar', 'image/jpeg', {'Content-Length':String(6*1024*1024)})).status,413);
+  const ownAvatar = await avatar(travelerToken, '/v1/media/profile/avatar?uid=room-owner');
+  assert.equal(ownAvatar.status,201); // Client query cannot select another owner.
+  assert.equal((await ownAvatar.json()).url, env.IMAGEKIT_URL_ENDPOINT + expectedPath);
+  avatarOwner = 'room-owner';
+  assert.equal((await avatar(roomOwner)).status,201);
+
 });

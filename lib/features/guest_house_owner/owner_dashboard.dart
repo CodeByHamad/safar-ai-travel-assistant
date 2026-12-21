@@ -94,12 +94,12 @@ class OwnerDashboard extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         GridView.count(
-          crossAxisCount: 2,
+          crossAxisCount: MediaQuery.sizeOf(context).width >= 1200 ? 3 : 2,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           crossAxisSpacing: 8,
           mainAxisSpacing: 8,
-          childAspectRatio: 2.1,
+          mainAxisExtent: 104,
           children: [
             for (final (count, label, icon, tint, onTap) in [
               (
@@ -176,6 +176,7 @@ class OwnerDashboard extends StatelessWidget {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(

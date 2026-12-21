@@ -9,6 +9,9 @@ import 'dart:async';
 import 'core/platform/photo_bytes.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart'
+    show LicenseEntryWithLineBreaks, LicenseRegistry;
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -44,6 +47,11 @@ import 'features/travel_agency/travel_agency_shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks([
+      'Inter',
+    ], await rootBundle.loadString('assets/fonts/Inter-OFL.txt'));
+  });
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   runApp(const SafarApp());
 }
@@ -241,7 +249,17 @@ class _SafarAppState extends State<SafarApp> {
     _travelerAgencySubscription = null;
     await _travelAgency.detach();
     _travelerUid = null;
-    final profile = await _profiles.load(uid);
+    var loadedProfile = await _profiles.load(uid);
+    final account = _auth.currentUser;
+    if (loadedProfile != null &&
+        account?.uid == uid &&
+        account?.email != null &&
+        account!.email != loadedProfile.email) {
+      await account.getIdToken(true);
+      await _profiles.syncVerifiedEmail(uid, account.email!);
+      loadedProfile = await _profiles.load(uid);
+    }
+    final profile = loadedProfile;
     if (profile == null || !profile.isComplete) return profile;
     if (profile.role == SafarUserRole.traveler) {
       _travelerName = profile.displayName;

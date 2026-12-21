@@ -22,6 +22,9 @@ class RegistrationCoverUploader {
 
   Future<String> upload(User user, String source) => _upload(user, source);
 
+  Future<String> uploadAvatar(User user, String source) =>
+      _upload(user, source, path: '/v1/media/profile/avatar');
+
   Future<String> uploadRoomPhoto(
     User user,
     String source, {

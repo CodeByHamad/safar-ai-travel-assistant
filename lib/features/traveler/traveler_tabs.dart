@@ -1,3 +1,6 @@
+import '../auth/account_profile_editor.dart';
+import '../auth/account_profile_service.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../core/widgets/safar_photo.dart';
@@ -1449,11 +1452,6 @@ class ProfileTab extends StatefulWidget {
 }
 
 class _ProfileTabState extends State<ProfileTab> {
-  final _form = GlobalKey<FormState>();
-  late final _name = TextEditingController(text: widget.name);
-  bool _editing = false;
-  bool _saving = false;
-
   void _travelHistory() {
     Navigator.of(context).push<void>(
       MaterialPageRoute(
@@ -1548,8 +1546,10 @@ class _ProfileTabState extends State<ProfileTab> {
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Sign out?'),
-        content: const Text(
-          'This clears your demo profile, favorites, saved trips, and booking requests for this session.',
+        content: Text(
+          AccountProfileService().authenticated
+              ? 'Your saved profile and bookings will remain in your account. You can sign in again at any time.'
+              : 'This clears the demo data for this session.',
         ),
         actions: [
           TextButton(
@@ -1567,136 +1567,73 @@ class _ProfileTabState extends State<ProfileTab> {
   }
 
   @override
-  void dispose() {
-    _name.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        const Icon(Icons.account_circle_outlined, size: 64),
-        Text(
-          widget.name.isEmpty ? 'Traveler' : widget.name,
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 16),
-        if (_editing) ...[
-          Form(
-            key: _form,
-            child: TextFormField(
-              controller: _name,
-              decoration: const InputDecoration(labelText: 'Display name'),
-              validator: (value) =>
-                  (value ?? '').trim().isEmpty ? 'Enter your name' : null,
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 840),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            TravelerAccountCard(
+              name: widget.name,
+              onNameSaved: widget.onSave,
+              fallbackSave: widget.onPersistSave,
             ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: _saving
-                ? null
-                : () async {
-                    if (!_form.currentState!.validate()) return;
-                    final name = _name.text.trim();
-                    setState(() => _saving = true);
-                    try {
-                      await widget.onPersistSave?.call(name);
-                      widget.onSave(name);
-                    } catch (_) {
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Profile could not be saved. Check your connection and try again.',
-                          ),
-                        ),
-                      );
-                      return;
-                    } finally {
-                      if (mounted) setState(() => _saving = false);
-                    }
-                    if (!mounted) return;
-                    FocusScope.of(context).unfocus();
-                    setState(() => _editing = false);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          widget.onPersistSave == null
-                              ? 'Profile saved for this session'
-                              : 'Profile updated',
-                        ),
-                      ),
-                    );
-                  },
-            child: _saving
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Text('Save Profile'),
-          ),
-        ] else
-          OutlinedButton.icon(
-            onPressed: () => setState(() => _editing = true),
-            icon: const Icon(Icons.edit_outlined),
-            label: const Text('Edit Profile'),
-          ),
-        const SizedBox(height: 12),
-        _action(Icons.settings_outlined, 'Settings', _settings),
-        _action(
-          Icons.swap_horiz,
-          'Guest House Owner (demo)',
-          widget.onSwitchToOwner,
+            const SizedBox(height: 16),
+            _action(Icons.settings_outlined, 'Settings', _settings),
+            _action(
+              Icons.favorite_border,
+              'Favorites',
+              () => _showItems(
+                'Favorites',
+                widget.favorites,
+                'Favorite a listing to see it here.',
+              ),
+            ),
+            _action(
+              Icons.route_outlined,
+              'Saved Trips',
+              () => _showItems(
+                'Saved Trips',
+                widget.plans,
+                'Save an itinerary from Guide to see it here.',
+              ),
+            ),
+            _action(
+              Icons.event_note_outlined,
+              'My Bookings',
+              widget.onBookings,
+            ),
+            _action(Icons.history, 'Travel History', _travelHistory),
+            _action(
+              Icons.help_outline,
+              'Help & Support',
+              () => _showItems('Help & Support', const [
+                'To request a booking, choose a listing in Explore and select your dates.',
+                'To save a trip, draft an itinerary in Guide and tap Save Itinerary.',
+              ], ''),
+            ),
+            _action(
+              Icons.info_outline,
+              'About Safar AI',
+              () => showAboutDialog(
+                context: context,
+                applicationName: 'Safar AI',
+                children: const [
+                  Text('A travel planning and booking prototype for Pakistan.'),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: _signOut,
+              icon: const Icon(Icons.logout),
+              label: const Text('Sign Out'),
+            ),
+          ],
         ),
-        _action(
-          Icons.favorite_border,
-          'Favorites',
-          () => _showItems(
-            'Favorites',
-            widget.favorites,
-            'Favorite a listing to see it here.',
-          ),
-        ),
-        _action(
-          Icons.route_outlined,
-          'Saved Trips',
-          () => _showItems(
-            'Saved Trips',
-            widget.plans,
-            'Save an itinerary from Guide to see it here.',
-          ),
-        ),
-        _action(Icons.event_note_outlined, 'My Bookings', widget.onBookings),
-        _action(Icons.history, 'Travel History', _travelHistory),
-        _action(
-          Icons.help_outline,
-          'Help & Support',
-          () => _showItems('Help & Support', const [
-            'To request a demo booking, choose a listing in Explore and select your dates.',
-            'To save a trip, draft an itinerary in Guide and tap Save Itinerary.',
-          ], ''),
-        ),
-        _action(
-          Icons.info_outline,
-          'About Safar AI',
-          () => showAboutDialog(
-            context: context,
-            applicationName: 'Safar AI',
-            children: const [
-              Text('A travel planning and booking prototype for Pakistan.'),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          onPressed: _signOut,
-          icon: const Icon(Icons.logout),
-          label: const Text('Sign Out'),
-        ),
-      ],
+      ),
     );
   }
 

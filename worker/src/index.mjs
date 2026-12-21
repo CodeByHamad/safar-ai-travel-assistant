@@ -1,5 +1,5 @@
 import { authorizeTraveler, travelBody, travelData, guideChat } from './travel.mjs';
-import { ApiError, authorizeRegistrationCover, authorizeGuestHouseMedia, authorizeRentalMedia, authorizeAgencyMedia, base64url, verifyFirebaseUser } from './firebase.mjs';
+import { ApiError, authorizeRegistrationCover, authorizeGuestHouseMedia, authorizeRentalMedia, authorizeAgencyMedia, authorizeProfilePhoto, base64url, verifyFirebaseUser } from './firebase.mjs';
 
 const uploadUrl = 'https://upload.imagekit.io/api/v2/files/upload';
 const proxyUploadUrl = 'https://upload.imagekit.io/api/v1/files/upload';
@@ -237,6 +237,7 @@ export async function handleRequest(request, env) {
   const json = (data, status) => new Response(JSON.stringify(data), { status, headers });
   try {
     const path = new URL(request.url).pathname;
+    const profilePhoto = path === '/v1/media/profile/avatar';
     const travelRoute = ['/v1/travel/places','/v1/travel/weather','/v1/travel/route','/v1/guide/chat'].includes(path);
     const suffix = path.startsWith(`${startPath}/`) ? path.slice(startPath.length + 1).split('/') : [];
     const sessionRoute = suffix.length === 2 && uuid.test(suffix[0]);
@@ -247,7 +248,7 @@ export async function handleRequest(request, env) {
     const vehiclePhoto = path.match(/^\/v1\/media\/vehicles\/([A-Za-z0-9_-]{1,64})\/photos\/(main|supporting[1-4])$/);
     const agencyPhoto = path.match(/^\/v1\/media\/agency-(packages|deals|settings)\/([A-Za-z0-9_-]{1,64})\/photos\/(main|supporting[1-4])$/);
     const campaignBanner = path.match(/^\/v1\/media\/campaigns\/([A-Za-z0-9_-]{1,64})\/banner$/);
-    if (path !== startPath && !completion && !proxy && !roomPhoto && !dealBanner && !vehiclePhoto && !campaignBanner && !agencyPhoto && !travelRoute) {
+    if (path !== startPath && !completion && !proxy && !roomPhoto && !dealBanner && !vehiclePhoto && !campaignBanner && !agencyPhoto && !travelRoute && !profilePhoto) {
       throw new ApiError(404, 'route_not_found');
     }
     if (request.method === 'OPTIONS') {
@@ -280,6 +281,11 @@ export async function handleRequest(request, env) {
     step = 'firebase_token';
     const user = await verifyFirebaseUser(request, env.FIREBASE_PROJECT_ID);
     step = 'firestore_profile';
+    if (profilePhoto) {
+      await authorizeProfilePhoto(env.FIREBASE_PROJECT_ID, user);
+      const { data, status } = await uploadBusinessPhoto(request, env, user.uid, 'profiles', 'account', 'avatar');
+      return json(data, status);
+    }
     if (roomPhoto || dealBanner) {
       await authorizeGuestHouseMedia(env.FIREBASE_PROJECT_ID, user);
       step = roomPhoto ? 'room_photo' : 'deal_banner';

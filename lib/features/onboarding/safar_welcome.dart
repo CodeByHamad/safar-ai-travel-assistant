@@ -276,18 +276,19 @@ class _SafarWelcomeState extends State<SafarWelcome> {
                                   minHeight: constraints.maxHeight,
                                 ),
                                 child: Align(
-                                  alignment: AlignmentDirectional.bottomStart,
+                                  alignment: Alignment.bottomCenter,
                                   child: ConstrainedBox(
                                     constraints: const BoxConstraints(
                                       maxWidth: 460,
                                     ),
                                     child: Column(
                                       crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                          CrossAxisAlignment.stretch,
                                       spacing: 12,
                                       children: [
                                         Text(
                                           title,
+                                          textAlign: TextAlign.center,
                                           style: theme.textTheme.headlineLarge
                                               ?.copyWith(
                                                 color: Colors.white,
@@ -297,6 +298,7 @@ class _SafarWelcomeState extends State<SafarWelcome> {
                                         ),
                                         Text(
                                           description,
+                                          textAlign: TextAlign.center,
                                           style: theme.textTheme.bodyLarge
                                               ?.copyWith(
                                                 color: accent,
@@ -322,7 +324,12 @@ class _SafarWelcomeState extends State<SafarWelcome> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const SafarBrandCircle(size: 228, color: Colors.white),
+                      SafarBrandCircle(
+                        size: MediaQuery.sizeOf(context).height < 700
+                            ? 164
+                            : 228,
+                        color: Colors.white,
+                      ),
                       const SizedBox(height: 14),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 34),
@@ -460,24 +467,7 @@ class _SafarWelcomeState extends State<SafarWelcome> {
             ),
             _AccessLayout(
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    IconButton(
-                      tooltip: 'Replay intro',
-                      style: IconButton.styleFrom(
-                        foregroundColor: _safarMint,
-                        backgroundColor: const Color(0xBB092D2E),
-                      ),
-                      onPressed: () => setState(() {
-                        _page = 0;
-                        _introComplete = false;
-                      }),
-                      icon: const Icon(Icons.replay_rounded),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 24),
                 Column(
                   children: [
                     const SafarBrandCircle(size: 94, color: _safarMint),

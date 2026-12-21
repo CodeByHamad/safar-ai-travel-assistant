@@ -10,9 +10,9 @@ abstract final class SafarSpacing {
 }
 
 abstract final class SafarCorners {
-  static const control = 12.0;
-  static const card = 16.0;
-  static const feature = 24.0;
+  static const control = 16.0;
+  static const card = 22.0;
+  static const feature = 28.0;
 }
 
 abstract final class SafarMotion {

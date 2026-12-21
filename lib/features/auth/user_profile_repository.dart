@@ -74,6 +74,12 @@ class UserProfileRepository {
     await _userRef(uid).update(updates);
   }
 
+  /// Called only after Firebase Auth reload confirms the verified email. Rules
+  /// also require this value to match the email in the caller's fresh ID token.
+  Future<void> syncVerifiedEmail(String uid, String email) =>
+      _userRef(uid)
+          .update({'email': email, 'updatedAt': FieldValue.serverTimestamp()});
+
   Future<void> updateBusinessProfile(
     String uid,
     SafarUserRole role,

@@ -18,6 +18,22 @@ A Flutter travel app connecting travelers with guest houses, rental companies an
 
 Email/password supports all roles. Google sign-in supports Travelers. Apple code requires external configuration. Forgot Password sends Firebase reset-email links.
 
+## Responsive design and profile editing
+
+Laptop browsers use a persistent sidebar; smaller browser windows use a menu drawer. Android uses a floating glass tab bar, Cupertino-style search and Inter typography with Safar's teal identity. Intro text is centered and Replay Intro is removed.
+
+Traveler profiles support saved names, contact phone numbers and profile photos. Email changes require Firebase verification and, when required, recent sign-in. No passwords are stored in Firestore. The Guest House Owner demo shortcut is removed from the Traveler profile.
+
+| Laptop home | Profile editor |
+| --- | --- |
+| ![Laptop sidebar](docs/screenshots/traveler-desktop.png) | ![Profile editor with sample data](docs/screenshots/edit-profile-desktop.png) |
+
+| Centered intro on mobile | Centered intro on desktop |
+| --- | --- |
+| ![Mobile intro](docs/screenshots/intro-mobile.png) | ![Desktop intro](docs/screenshots/intro-desktop.png) |
+
+See [implementation and verification](docs/premium_responsive_upgrade.md). Inter is bundled under the [SIL Open Font License](assets/fonts/Inter-OFL.txt), with no runtime font download.
+
 ## Screenshots
 
 Actual browser screenshots. Dashboard screenshots use the explicitly selectable **Explore demo** mode and sample data, not live customer bookings.
@@ -95,7 +111,7 @@ Outputs: `build/web/` and `build/app/outputs/flutter-apk/app-release.apk`. The u
 
 ```bash
 flutter analyze
-flutter test test/authentication_upgrade_test.dart test/social_navigation_test.dart test/web_platform_test.dart test/traveler_live_features_test.dart test/travel_agency_backend_test.dart test/traveler_booking_slip_test.dart
+flutter test test/premium_profile_test.dart test/premium_intro_test.dart test/premium_dashboard_test.dart test/authentication_upgrade_test.dart test/social_navigation_test.dart test/web_platform_test.dart test/traveler_live_features_test.dart test/travel_agency_backend_test.dart test/traveler_booking_slip_test.dart
 node --test worker/test/registration-cover.test.mjs worker/test/travel.test.mjs
 ```
 

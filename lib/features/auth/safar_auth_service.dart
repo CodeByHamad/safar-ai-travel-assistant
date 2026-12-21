@@ -207,6 +207,49 @@ class SafarAuthService {
 
   Future<void> sendPasswordReset(String email) =>
       _auth.sendPasswordResetEmail(email: email.trim());
+
+  Future<void> reauthenticateForProfile({String? password}) async {
+    final user = currentUser;
+    if (user == null) throw const IncompleteSafarProfileException();
+    final providers = user.providerData.map((p) => p.providerId).toSet();
+    if (providers.contains('password')) {
+      if (password == null || password.isEmpty || user.email == null) {
+        throw ArgumentError('Enter your current password.');
+      }
+      await user.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: user.email!, password: password),
+      );
+    } else if (providers.contains('google.com')) {
+      if (kIsWeb) {
+        await user.reauthenticateWithPopup(GoogleAuthProvider());
+      } else {
+        _googleInitialization ??= _google.initialize(
+          serverClientId: '505023405885-au7uu3e58ql94pcemcku54c3erer204q.apps.googleusercontent.com',
+        );
+        try {
+          await _googleInitialization;
+        } catch (_) {
+          _googleInitialization = null;
+          rethrow;
+        }
+        final account = await _google.authenticate();
+        final token = account.authentication.idToken;
+        if (token == null || token.isEmpty)
+          throw const GoogleTokenUnavailableException();
+        await user.reauthenticateWithCredential(
+          GoogleAuthProvider.credential(idToken: token),
+        );
+      }
+    } else if (providers.contains('apple.com')) {
+      if (kIsWeb) {
+        await user.reauthenticateWithPopup(AppleAuthProvider());
+      } else {
+        await user.reauthenticateWithProvider(AppleAuthProvider());
+      }
+    } else {
+      throw StateError('Sign in again before changing your email.');
+    }
+  }
 }
 
 class SelectedRoleMismatchException implements Exception {

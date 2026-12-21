@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/cupertino.dart';
 
 import 'safar_tokens.dart';
 
@@ -21,14 +22,14 @@ ThemeData safarTheme(Brightness brightness) {
             ? const Color(0xFFDEF2F2)
             : const Color(0xFF21454A),
         onPrimaryContainer: light ? safarDarkTeal : const Color(0xFFD5F1F3),
-        surface: light ? Colors.white : const Color(0xFF172629),
+        surface: light ? Colors.white : const Color(0xFF1C1C1E),
         onSurface: light ? const Color(0xFF1B2A2F) : const Color(0xFFEAF5F6),
         onSurfaceVariant: light
             ? const Color(0xFF5B6C72)
             : const Color(0xFFB1C6CA),
         surfaceContainerLow: light
-            ? const Color(0xFFF7FAFA)
-            : const Color(0xFF1A2B2E),
+            ? const Color(0xFFF2F2F7)
+            : const Color(0xFF242426),
         surfaceContainerHigh: light
             ? const Color(0xFFEAF2F3)
             : const Color(0xFF23373B),
@@ -39,7 +40,12 @@ ThemeData safarTheme(Brightness brightness) {
         error: light ? const Color(0xFFB42B2B) : const Color(0xFFFFB4AB),
       );
 
-  final base = ThemeData(useMaterial3: true, colorScheme: colors);
+  final base = ThemeData(
+    useMaterial3: true,
+    colorScheme: colors,
+    fontFamily: 'Inter',
+    visualDensity: VisualDensity.standard,
+  );
   final typography = base.textTheme;
   final controlShape = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(SafarCorners.control),
@@ -49,7 +55,7 @@ ThemeData safarTheme(Brightness brightness) {
   );
   final inputBorder = OutlineInputBorder(
     borderRadius: BorderRadius.circular(SafarCorners.control),
-    borderSide: BorderSide(color: colors.outlineVariant),
+    borderSide: BorderSide(color: colors.outlineVariant.withValues(alpha: .6)),
   );
   final label = typography.labelLarge?.copyWith(
     fontWeight: FontWeight.w700,
@@ -75,9 +81,17 @@ ThemeData safarTheme(Brightness brightness) {
 
   return base.copyWith(
     extensions: [light ? SafarStatusColors.light : SafarStatusColors.dark],
+    cupertinoOverrideTheme: CupertinoThemeData(
+      brightness: brightness,
+      primaryColor: colors.primary,
+      scaffoldBackgroundColor: light
+          ? const Color(0xFFF2F2F7)
+          : const Color(0xFF101012),
+    ),
+    splashFactory: NoSplash.splashFactory,
     scaffoldBackgroundColor: light
-        ? const Color(0xFFF7FAFA)
-        : const Color(0xFF101C1F),
+        ? const Color(0xFFF2F2F7)
+        : const Color(0xFF101012),
     textTheme: typography.copyWith(
       headlineSmall: typography.headlineSmall?.copyWith(
         fontWeight: FontWeight.w700,
@@ -119,11 +133,14 @@ ThemeData safarTheme(Brightness brightness) {
       color: colors.surface,
       surfaceTintColor: Colors.transparent,
       shape: cardShape,
-      shadowColor: colors.shadow.withValues(alpha: .10),
+      elevation: 0,
+      margin: const EdgeInsets.all(4),
+      shadowColor: colors.shadow.withValues(alpha: .06),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style:
           FilledButton.styleFrom(
+            minimumSize: const Size(44, 44),
             shape: controlShape,
             textStyle: label,
             elevation: 1,
@@ -142,6 +159,7 @@ ThemeData safarTheme(Brightness brightness) {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style:
           OutlinedButton.styleFrom(
+            minimumSize: const Size(44, 44),
             shape: controlShape,
             textStyle: label,
             side: BorderSide(color: colors.outline),
@@ -156,14 +174,13 @@ ThemeData safarTheme(Brightness brightness) {
           ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom().copyWith(
-        overlayColor: buttonOverlay,
-        mouseCursor: clickCursor,
-      ),
+      style: TextButton.styleFrom(minimumSize: const Size(44, 44))
+          .copyWith(overlayColor: buttonOverlay, mouseCursor: clickCursor),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style:
           ElevatedButton.styleFrom(
+            minimumSize: const Size(44, 44),
             shape: controlShape,
             textStyle: label,
             elevation: 1,
@@ -192,7 +209,8 @@ ThemeData safarTheme(Brightness brightness) {
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
-      fillColor: colors.surface,
+      fillColor: colors.surfaceContainerLow,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 17),
       border: inputBorder,
       enabledBorder: inputBorder,
       focusedBorder: inputBorder.copyWith(
@@ -213,6 +231,19 @@ ThemeData safarTheme(Brightness brightness) {
       selectedColor: colors.primaryContainer,
     ),
     dividerTheme: DividerThemeData(color: colors.outlineVariant, thickness: 1),
+    listTileTheme: ListTileThemeData(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 3),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      iconColor: colors.primary,
+    ),
+    navigationDrawerTheme: NavigationDrawerThemeData(
+      backgroundColor: colors.surface,
+      indicatorColor: colors.primary.withValues(alpha: .10),
+      indicatorShape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+      ),
+      tileHeight: 56,
+    ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: colors.surface,
       indicatorColor: colors.primaryContainer,

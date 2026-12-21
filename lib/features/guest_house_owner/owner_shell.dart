@@ -1,3 +1,5 @@
+import '../../core/widgets/safar_adaptive_scaffold.dart';
+
 import 'package:flutter/material.dart';
 
 import '../bookings/booking_model.dart';
@@ -221,7 +223,8 @@ class _GuestHouseOwnerShellState extends State<GuestHouseOwnerShell> {
           setState(() => _tab = _OwnerTab.dashboard);
         }
       },
-      child: Scaffold(
+      child: SafarAdaptiveScaffold(
+        workspace: 'Guest House',
         appBar: AppBar(
           title: _tab == _OwnerTab.dashboard
               ? const SafarBrandCircle(size: 42, color: Color(0xFF0B3F46))

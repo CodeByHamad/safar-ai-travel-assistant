@@ -1,3 +1,5 @@
+import '../../core/widgets/safar_adaptive_scaffold.dart';
+
 import 'package:flutter/material.dart';
 
 import '../../core/widgets/safar_logo.dart';
@@ -65,7 +67,8 @@ class _RentalCompanyShellState extends State<RentalCompanyShell> {
       if (!didPop && _tab != _RentalTab.dashboard)
         setState(() => _tab = _RentalTab.dashboard);
     },
-    child: Scaffold(
+    child: SafarAdaptiveScaffold(
+      workspace: "Rental Company",
       appBar: AppBar(
         title: _tab == _RentalTab.dashboard
             ? const SafarBrandCircle(size: 42, color: Color(0xFF0B3F46))
