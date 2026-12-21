@@ -1,5 +1,7 @@
 ﻿# Safar — Travel Assistant
 
+[![Web deployment](https://github.com/Tasneem-zafar/safar-travel-assistant/actions/workflows/pages.yml/badge.svg)](https://github.com/Tasneem-zafar/safar-travel-assistant/actions/workflows/pages.yml)
+
 A Flutter application that connects travelers with guest houses, rental-car companies and travel agencies. Safar brings service discovery, booking requests, provider approval and booking records into one application for Android and the web.
 
 [Open the web app](https://tasneem-zafar.github.io/safar-travel-assistant/) · [Download the Android APK](https://github.com/Tasneem-zafar/safar-travel-assistant/releases/latest/download/Safar-v1.1.0.apk) · [Release notes](https://github.com/Tasneem-zafar/safar-travel-assistant/releases/latest)
@@ -36,6 +38,13 @@ These are screenshots of the running application. Intro and login screens are sh
 | ![Safar introduction](docs/screenshots/intro-mobile.png) | ![Traveler login](docs/screenshots/traveler-login.png) |
 
 Earlier development screenshots and verification notes remain in [docs](docs/). Some historical dashboard screenshots use explicitly labeled sample data and are not evidence of live bookings.
+
+<details>
+<summary>Laptop sign-in preview</summary>
+
+![Safar running in a laptop browser](docs/screenshots/tasneem-web-login.png)
+
+</details>
 
 ## Technology
 
@@ -118,6 +127,8 @@ node --test worker/test/registration-cover.test.mjs worker/test/travel.test.mjs
 ```
 
 Focused regression checks are not a claim that every historical UI test passes. Emulator security tests require the local Firebase emulators. Real account sign-in, email delivery, uploads and complete booking journeys require authenticated acceptance tests; a successful build alone does not verify those external services.
+
+See the [publication verification record](docs/tasneem_publication_verification.md) for deployment and browser-check evidence.
 
 ## Current limitations
 
