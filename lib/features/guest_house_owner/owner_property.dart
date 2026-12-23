@@ -1,3 +1,4 @@
+import '../auth/safar_validation.dart';
 import '../../core/platform/safar_method_channel.dart';
 import '../traveler/public_provider_repository.dart';
 
@@ -286,11 +287,8 @@ class _EditPropertyState extends State<_EditProperty> {
           .showSnackBar(SnackBar(content: Text(message)));
 
   String? _emailError(String? value, {bool required = false}) {
-    final email = value?.trim() ?? '';
-    if (email.isEmpty) return required ? 'Enter an email address' : null;
-    return RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)
-        ? null
-        : 'Enter a valid email address';
+    if (!required && (value?.trim().isEmpty ?? true)) return null;
+    return SafarValidation.email(value);
   }
 
   Future<void> _save() async {
@@ -397,6 +395,7 @@ class _EditPropertyState extends State<_EditProperty> {
     bool obscureText = false,
     Widget? suffixIcon,
   }) => TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
     controller: controller,
     keyboardType: keyboardType,
     textCapitalization: capitalization,
@@ -546,10 +545,7 @@ class _EditPropertyState extends State<_EditProperty> {
                                     label: 'Owner full name',
                                     icon: Icons.badge_outlined,
                                     capitalization: TextCapitalization.words,
-                                    validator: (value) =>
-                                        (value ?? '').trim().isEmpty
-                                        ? 'Enter the owner’s name'
-                                        : null,
+                                    validator: SafarValidation.name,
                                   ),
                                   _registrationField(
                                     controller: _ownerEmail,
@@ -569,10 +565,7 @@ class _EditPropertyState extends State<_EditProperty> {
                                     label: 'Guest house name',
                                     icon: Icons.hotel_outlined,
                                     capitalization: TextCapitalization.words,
-                                    validator: (value) =>
-                                        (value ?? '').trim().isEmpty
-                                        ? 'Enter the guest house name'
-                                        : null,
+                                    validator: SafarValidation.businessName,
                                   ),
                                   _registrationField(
                                     controller: _fields[2],
@@ -601,10 +594,7 @@ class _EditPropertyState extends State<_EditProperty> {
                                     label: 'Phone / WhatsApp number',
                                     icon: Icons.phone_outlined,
                                     keyboardType: TextInputType.phone,
-                                    validator: (value) =>
-                                        (value ?? '').trim().length < 7
-                                        ? 'Enter a valid phone number'
-                                        : null,
+                                    validator: SafarValidation.businessPhone,
                                   ),
                                   _registrationField(
                                     controller: _fields[4],
@@ -830,6 +820,7 @@ class _EditPropertyState extends State<_EditProperty> {
                 ),
                 const SizedBox(height: 8),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _ownerName,
                   textCapitalization: TextCapitalization.words,
                   decoration: const InputDecoration(
@@ -841,6 +832,7 @@ class _EditPropertyState extends State<_EditProperty> {
                 ),
                 const SizedBox(height: 10),
                 TextFormField(
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   controller: _ownerEmail,
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(labelText: 'Owner email'),
@@ -857,6 +849,7 @@ class _EditPropertyState extends State<_EditProperty> {
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: TextFormField(
+                    autovalidateMode: AutovalidateMode.onUserInteraction,
                     controller: _fields[i],
                     keyboardType: switch (i) {
                       3 => TextInputType.phone,
@@ -884,6 +877,7 @@ class _EditPropertyState extends State<_EditProperty> {
                   ),
                 ),
               TextFormField(
+                autovalidateMode: AutovalidateMode.onUserInteraction,
                 controller: _roomTotal,
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(

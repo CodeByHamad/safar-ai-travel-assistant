@@ -1,3 +1,5 @@
+import 'safar_validation.dart';
+
 import 'package:flutter/material.dart';
 
 class PasswordResetDialog extends StatefulWidget {
@@ -77,6 +79,7 @@ class _PasswordResetDialogState extends State<PasswordResetDialog> {
                     ),
                     const SizedBox(height: 16),
                     TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
                       controller: _email,
                       enabled: !_sending,
                       keyboardType: TextInputType.emailAddress,
@@ -85,11 +88,7 @@ class _PasswordResetDialogState extends State<PasswordResetDialog> {
                         labelText: 'Email Address',
                         prefixIcon: Icon(Icons.mail_outline),
                       ),
-                      validator: (value) =>
-                          RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                              .hasMatch((value ?? '').trim())
-                          ? null
-                          : 'Enter a valid email address.',
+                      validator: SafarValidation.email,
                       onFieldSubmitted: (_) => _send(),
                     ),
                     if (_error != null) ...[

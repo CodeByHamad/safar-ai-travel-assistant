@@ -131,6 +131,9 @@ class TravelerHome extends StatefulWidget {
     this.initialName = '',
     this.onPersistSave,
     this.liveCatalog = false,
+    this.loadingStays = false,
+    this.stayLoadFailed = false,
+    this.onRetryStays,
   });
 
   final ThemeMode appearance;
@@ -146,6 +149,8 @@ class TravelerHome extends StatefulWidget {
   final String initialName;
   final Future<void> Function(String)? onPersistSave;
   final bool liveCatalog;
+  final bool loadingStays, stayLoadFailed;
+  final VoidCallback? onRetryStays;
 
   @override
   State<TravelerHome> createState() => _TravelerHomeState();
@@ -915,6 +920,19 @@ class _TravelerHomeState extends State<TravelerHome> {
           key: ValueKey(_tab),
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
           children: [
+            if (widget.loadingStays)
+              const LinearProgressIndicator(
+                semanticsLabel: 'Loading guest houses',
+              ),
+            if (widget.stayLoadFailed)
+              ListTile(
+                leading: const Icon(Icons.wifi_off_outlined),
+                title: const Text('Guest houses could not be loaded.'),
+                trailing: TextButton(
+                  onPressed: widget.onRetryStays,
+                  child: const Text('Retry'),
+                ),
+              ),
             if (_tourError != null)
               const ListTile(
                 leading: Icon(Icons.info_outline),

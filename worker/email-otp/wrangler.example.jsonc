@@ -1,0 +1,17 @@
+﻿{
+  "name": "safar-email-otp",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-12-17",
+  "vars": {
+    "FIREBASE_PROJECT_ID": "safar-travel-assistant",
+    "OTP_ENABLED": "false",
+    "OTP_MAIL_PROVIDER": "resend",
+    "ALLOWED_ORIGINS": "https://tasneem-zafar.github.io,https://codebyhamad.github.io,http://localhost:7357,http://127.0.0.1:7357"
+  },
+  "d1_databases": [{
+    "binding": "OTP_DB",
+    "database_name": "safar-email-otp",
+    "database_id": "00000000-0000-0000-0000-000000000000",
+    "migrations_dir": "migrations"
+  }]
+}

@@ -1,3 +1,7 @@
+import 'features/auth/email_otp_screen.dart';
+import 'core/widgets/lazy_indexed_stack.dart';
+import 'core/firebase_bootstrap.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'features/traveler/public_provider_repository.dart';
@@ -17,7 +21,6 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 
 import 'core/theme/safar_theme.dart';
-import 'firebase_options.dart';
 import 'features/bookings/booking_model.dart';
 import 'features/bookings/firestore_stay_booking_repository.dart';
 import 'features/bookings/firestore_rental_booking_repository.dart';
@@ -53,8 +56,7 @@ Future<void> main() async {
       'Inter',
     ], await rootBundle.loadString('assets/fonts/Inter-OFL.txt'));
   });
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  runApp(const SafarApp());
+  runApp(FirebaseBootstrap(appBuilder: (_) => const SafarApp()));
 }
 
 enum _DemoRole { traveler, owner, rentalCompany, travelAgency }
@@ -67,6 +69,7 @@ class SafarApp extends StatefulWidget {
 }
 
 class _SafarAppState extends State<SafarApp> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
   ThemeMode _appearance = ThemeMode.system;
   bool _demoSession = false;
   _DemoRole _role = _DemoRole.traveler;
@@ -77,7 +80,10 @@ class _SafarAppState extends State<SafarApp> {
   GuestHouseDirectoryRepository? _guestHouseDirectoryInstance;
   GuestHouseReviewRepository? _guestHouseReviewsInstance;
   FirestoreStayBookingRepository? _stayBookingsInstance;
-  SafarAuthService get _auth => _authInstance ??= SafarAuthService();
+  SafarAuthService get _auth => _authInstance ??= SafarAuthService(
+    onEmailVerificationRequired: _verifyRegistrationEmail,
+    requireVerifiedEmail: safarEmailOtpEnabled,
+  );
   UserProfileRepository get _profiles =>
       _profilesInstance ??= UserProfileRepository();
   GuestHouseRoomRepository get _guestHouseRooms =>
@@ -100,6 +106,9 @@ class _SafarAppState extends State<SafarApp> {
   );
   DemoProperty? _registeredProperty;
   List<DemoProperty> _travelerGuestHouses = [];
+  bool _loadingStays = false;
+  bool _stayLoadFailed = false;
+  int _catalogLoad = 0;
   StreamSubscription<List<DemoBooking>>? _stayBookingsSubscription;
   StreamSubscription<List<GuestHouseReview>>? _reviewsSubscription;
   StreamSubscription<List<RentalBooking>>? _rentalBookingsSubscription;
@@ -147,6 +156,23 @@ class _SafarAppState extends State<SafarApp> {
     SafarRole.carRent => SafarUserRole.carRental,
     SafarRole.travelAgency => SafarUserRole.travelAgency,
   };
+
+  Future<void> _verifyRegistrationEmail(User user) async {
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null) throw const EmailVerificationRequiredException();
+    final verified = await navigator.push<bool>(
+      MaterialPageRoute(
+        builder: (routeContext) => EmailOtpScreen(
+          onVerified: () => Navigator.of(routeContext).pop(true),
+          onCancel: () async {
+            await _auth.signOut();
+            if (routeContext.mounted) Navigator.of(routeContext).pop(false);
+          },
+        ),
+      ),
+    );
+    if (verified != true) throw const EmailVerificationCancelledException();
+  }
 
   Future<String?> _login({
     required SafarRole role,
@@ -253,7 +279,9 @@ class _SafarAppState extends State<SafarApp> {
     _travelerAgencySubscription = null;
     await _travelAgency.detach();
     _travelerUid = null;
-    var loadedProfile = await _profiles.load(uid);
+    var loadedProfile = await _profiles
+        .load(uid)
+        .timeout(const Duration(seconds: 12));
     final account = _auth.currentUser;
     if (loadedProfile != null &&
         account?.uid == uid &&
@@ -271,13 +299,10 @@ class _SafarAppState extends State<SafarApp> {
       for (final property in _travelerGuestHouses) {
         property.dispose();
       }
-      try {
-        _travelerGuestHouses = await _guestHouseDirectory.loadPublished();
-      } catch (_) {
-        // Keep the traveler interface usable when the public catalog is empty
-        // or temporarily unavailable.
-        _travelerGuestHouses = [];
-      }
+      _travelerGuestHouses = [];
+      _loadingStays = true;
+      _stayLoadFailed = false;
+      unawaited(_refreshTravelerCatalog(uid));
       await _watchStayBookings(uid, owner: false);
       _travelerRentalSubscription = _rentalBookings
           .watchTraveler(uid)
@@ -336,7 +361,9 @@ class _SafarAppState extends State<SafarApp> {
       return profile;
     }
     if (!profile.role.isBusiness) return profile;
-    final business = await _profiles.loadBusiness(uid);
+    final business = await _profiles
+        .loadBusiness(uid)
+        .timeout(const Duration(seconds: 12));
     if (business == null) return profile;
     _publicProviderSubscription = FirebaseFirestore.instance
         .collection('businessProfiles')
@@ -413,18 +440,41 @@ class _SafarAppState extends State<SafarApp> {
           business['ownerName'] as String? ?? profile.displayName,
           business['ownerEmail'] as String? ?? profile.email,
         );
+        final managementReady =
+            (
+                  management.loadSettings(),
+                  management.loadMaintenance(),
+                  management.loadDeals(),
+                  management.loadStaff(),
+                  management.loadActivity(),
+                ).wait
+                .timeout(const Duration(seconds: 15))
+                .then<void>((data) {
+                  property.restoreManagement(
+                    settings: data.$1,
+                    maintenance: data.$2,
+                    deals: data.$3,
+                    staff: data.$4,
+                    events: data.$5,
+                  );
+                })
+                .catchError((Object error) {
+                  debugPrint(
+                    'Guest-house management data could not be loaded: $error',
+                  );
+                });
         try {
-          property.restoreManagement(
-            settings: await management.loadSettings(),
-            maintenance: await management.loadMaintenance(),
-            deals: await management.loadDeals(),
-            staff: await management.loadStaff(),
-            events: await management.loadActivity(),
-          );
-        } catch (error) {
-          debugPrint('Guest-house management data could not be loaded: $error');
+          final loaded = await (
+            _guestHouseRooms
+                .loadRooms(uid)
+                .timeout(const Duration(seconds: 15)),
+            managementReady,
+          ).wait;
+          property.restoreRooms(loaded.$1);
+        } catch (_) {
+          property.dispose();
+          rethrow;
         }
-        property.restoreRooms(await _guestHouseRooms.loadRooms(uid));
         _registeredProperty?.dispose();
         _registeredProperty = property;
         _bookings.dispose();
@@ -671,6 +721,34 @@ class _SafarAppState extends State<SafarApp> {
         // The dashboards retain local/demo data if Firestore is unavailable.
       },
     );
+  }
+
+  Future<void> _refreshTravelerCatalog(String uid) async {
+    final generation = ++_catalogLoad;
+    try {
+      final properties = await _guestHouseDirectory.loadPublished();
+      if (!mounted || _travelerUid != uid || generation != _catalogLoad) {
+        for (final property in properties) {
+          property.dispose();
+        }
+        return;
+      }
+      setState(() {
+        for (final property in _travelerGuestHouses) {
+          property.dispose();
+        }
+        _travelerGuestHouses = properties;
+        _loadingStays = false;
+        _stayLoadFailed = false;
+      });
+    } catch (_) {
+      if (mounted && _travelerUid == uid && generation == _catalogLoad) {
+        setState(() {
+          _loadingStays = false;
+          _stayLoadFailed = true;
+        });
+      }
+    }
   }
 
   Future<void> _loadTravelerReview(String uid, DemoBooking booking) async {
@@ -940,6 +1018,7 @@ class _SafarAppState extends State<SafarApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'Safar AI',
       debugShowCheckedModeBanner: false,
       theme: safarTheme(Brightness.light),
@@ -953,12 +1032,22 @@ class _SafarAppState extends State<SafarApp> {
               stream: _auth.authStateChanges,
               initialData: _auth.currentUser,
               builder: (context, authSnapshot) {
-                final user = authSnapshot.data;
+                final user = _auth.currentUser;
                 // Keep the welcome route owner mounted while a provider picker
                 // or registration form is open. Replacing this subtree used to
                 // dispose the caller before its login/navigation future ended.
                 if (_authFlowInProgress || user == null) {
                   return _welcomeScreen();
+                }
+                if (safarEmailOtpEnabled && !user.emailVerified) {
+                  return EmailOtpScreen(
+                    key: ValueKey('verify-${user.uid}'),
+                    onVerified: () => setState(() {
+                      _profileUid = null;
+                      _profileFuture = null;
+                    }),
+                    onCancel: _signOut,
+                  );
                 }
                 if (_profileUid != user.uid || _profileFuture == null) {
                   _profileUid = user.uid;
@@ -971,6 +1060,36 @@ class _SafarAppState extends State<SafarApp> {
                       return const Scaffold(
                         body: Center(child: CircularProgressIndicator()),
                       );
+                    if (profileSnapshot.hasError) {
+                      return Scaffold(
+                        appBar: AppBar(title: const Text('Safar')),
+                        body: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text(
+                                  'Your account could not be loaded. Check your connection and try again.',
+                                  textAlign: TextAlign.center,
+                                ),
+                                const SizedBox(height: 16),
+                                FilledButton(
+                                  onPressed: () => setState(() {
+                                    _profileFuture = null;
+                                  }),
+                                  child: const Text('Retry'),
+                                ),
+                                TextButton(
+                                  onPressed: _signOut,
+                                  child: const Text('Back to Sign In'),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }
                     final profile = profileSnapshot.data;
                     if (profile == null || !profile.isComplete) {
                       return _welcomeScreen(incompleteProfile: true);
@@ -1003,10 +1122,11 @@ class _SafarAppState extends State<SafarApp> {
     incompleteProfile: incompleteProfile,
   );
 
-  Widget _dashboard() => IndexedStack(
+  Widget _dashboard() => LazyIndexedStack(
+    key: ValueKey(_demoSession ? 'demo-session' : _auth.currentUser?.uid),
     index: _role.index,
-    children: [
-      TickerMode(
+    builders: [
+      (context) => TickerMode(
         enabled: _role == _DemoRole.traveler,
         child: ScaffoldMessenger(
           child: ListenableBuilder(
@@ -1016,6 +1136,17 @@ class _SafarAppState extends State<SafarApp> {
               bookingRepository: _bookings,
               property: _property,
               guestHouses: _travelerGuestHouses,
+              loadingStays: _loadingStays,
+              stayLoadFailed: _stayLoadFailed,
+              onRetryStays: () {
+                final uid = _travelerUid;
+                if (uid == null) return;
+                setState(() {
+                  _loadingStays = true;
+                  _stayLoadFailed = false;
+                });
+                unawaited(_refreshTravelerCatalog(uid));
+              },
               onStayBookingCreated: _travelerUid == null
                   ? null
                   : (booking) async {
@@ -1056,7 +1187,7 @@ class _SafarAppState extends State<SafarApp> {
           ),
         ),
       ),
-      TickerMode(
+      (context) => TickerMode(
         enabled: _role == _DemoRole.owner,
         child: ScaffoldMessenger(
           child: GuestHouseOwnerShell(
@@ -1071,7 +1202,7 @@ class _SafarAppState extends State<SafarApp> {
           ),
         ),
       ),
-      TickerMode(
+      (context) => TickerMode(
         enabled: _role == _DemoRole.rentalCompany,
         child: RentalCompanyShell(
           repository: _rentalCompany,
@@ -1081,7 +1212,7 @@ class _SafarAppState extends State<SafarApp> {
           onAppearanceChanged: _changeAppearance,
         ),
       ),
-      TickerMode(
+      (context) => TickerMode(
         enabled: _role == _DemoRole.travelAgency,
         child: TravelAgencyShell(
           repository: _travelAgency,
@@ -1096,6 +1227,11 @@ class _SafarAppState extends State<SafarApp> {
 }
 
 String _authMessage(Object error) {
+  if (error is EmailVerificationRequiredException)
+    return 'Verify your email before continuing.';
+  if (error is EmailVerificationCancelledException)
+    return 'Email verification was cancelled. You can resume registration with the same email and password.';
+  if (error is ArgumentError) return error.message.toString();
   if (error is RegistrationCoverException) return error.message;
   if (error is ExistingRegistrationEmailException) {
     return 'This email is already registered. Use the original sign-in method, reset your password from Log in, or use a different email to create a new account.';

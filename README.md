@@ -1,10 +1,10 @@
 ﻿# Safar — Travel Assistant
 
-[![Web deployment](https://github.com/Tasneem-zafar/safar-travel-assistant/actions/workflows/pages.yml/badge.svg)](https://github.com/Tasneem-zafar/safar-travel-assistant/actions/workflows/pages.yml)
+[![Web deployment](https://github.com/CodeByHamad/safar-ai-travel-assistant/actions/workflows/pages.yml/badge.svg)](https://github.com/CodeByHamad/safar-ai-travel-assistant/actions/workflows/pages.yml)
 
 A Flutter application that connects travelers with guest houses, rental-car companies and travel agencies. Safar brings service discovery, booking requests, provider approval and booking records into one application for Android and the web.
 
-[Open the web app](https://tasneem-zafar.github.io/safar-travel-assistant/) · [Download the Android APK](https://github.com/Tasneem-zafar/safar-travel-assistant/releases/latest/download/Safar-v1.1.0.apk) · [Release notes](https://github.com/Tasneem-zafar/safar-travel-assistant/releases/latest)
+[Open the web app](https://codebyhamad.github.io/safar-ai-travel-assistant/) · [Download the Android APK](https://github.com/CodeByHamad/safar-ai-travel-assistant/releases/latest/download/Safar-v1.1.1.apk) · [Release notes](https://github.com/CodeByHamad/safar-ai-travel-assistant/releases/latest)
 
 ## What Safar does
 
@@ -78,8 +78,8 @@ docs/                           Setup notes, verification records and screenshot
 The CI configuration pins Flutter **3.47.3**. Install a compatible Flutter SDK, Chrome for web development, and the Android SDK for Android builds.
 
 ```bash
-git clone https://github.com/Tasneem-zafar/safar-travel-assistant.git
-cd safar-travel-assistant
+git clone https://github.com/CodeByHamad/safar-ai-travel-assistant.git
+cd safar-ai-travel-assistant
 flutter pub get
 flutter devices
 ```
@@ -111,7 +111,7 @@ Keep ImageKit private keys and other backend secrets in Cloudflare secret storag
 [The Pages workflow](.github/workflows/pages.yml) runs the focused Flutter regression suite, tests the public-build configuration, builds the release web application and deploys it to GitHub Pages.
 
 ```bash
-flutter build web --release --base-href=/safar-travel-assistant/ --dart-define=SAFAR_ENABLE_DEMO=false --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
+flutter build web --release --base-href=/safar-ai-travel-assistant/ --dart-define=SAFAR_ENABLE_DEMO=false --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
 flutter build apk --release --dart-define=SAFAR_ENABLE_DEMO=false --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
 ```
 
@@ -130,6 +130,12 @@ Focused regression checks are not a claim that every historical UI test passes. 
 
 See the [publication verification record](docs/tasneem_publication_verification.md) for deployment and browser-check evidence.
 
+## Latest Android update
+
+Version 1.1.1 adds shared name, email and phone validation, loads role dashboards on demand, opens the application while Firebase initializes, and reduces oversized catalog image downloads. These changes target responsiveness; they are not a benchmark or proof that every device interaction is fast.
+
+Six-digit email verification is prepared but **disabled** in this release. Resend sender-domain verification, backend secrets and IAM, D1 provisioning, deployment, security-rule review and real delivery/recovery tests remain required. Registration currently does not verify email ownership. See [OTP activation prerequisites](worker/email-otp/README.md).
+
 ## Current limitations
 
 - **Payments:** no connected merchant gateway or automatic Easypaisa/JazzCash transfer. Development/manual provider confirmation remains; the app must not be presented as processing real in-app wallet transfers.
@@ -141,8 +147,8 @@ See the [publication verification record](docs/tasneem_publication_verification.
 
 ## Project links
 
-- Repository: https://github.com/Tasneem-zafar/safar-travel-assistant
-- Live web application: https://tasneem-zafar.github.io/safar-travel-assistant/
-- Android releases: https://github.com/Tasneem-zafar/safar-travel-assistant/releases
+- Repository: https://github.com/CodeByHamad/safar-ai-travel-assistant
+- Live web application: https://codebyhamad.github.io/safar-ai-travel-assistant/
+- Android releases: https://github.com/CodeByHamad/safar-ai-travel-assistant/releases
 
 The existing development history is preserved. Inter is bundled under the [SIL Open Font License](assets/fonts/Inter-OFL.txt). Other services and dependencies retain their respective licenses and terms.

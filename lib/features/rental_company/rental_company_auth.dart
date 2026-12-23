@@ -1,3 +1,5 @@
+import '../auth/safar_validation.dart';
+
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -87,11 +89,6 @@ class _RentalCompanyRegistrationScreenState
 
   String? _required(String? value) =>
       (value ?? '').trim().isEmpty ? 'This field is required' : null;
-
-  String? _emailError(String? value) =>
-      RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value?.trim() ?? '')
-      ? null
-      : 'Enter a valid email address';
 
   InputDecoration _input(String label, IconData icon, {String? hint}) =>
       InputDecoration(
@@ -253,6 +250,8 @@ class _RentalCompanyRegistrationScreenState
                                   'Primary contact for this rental business',
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _owner,
                                   textCapitalization: TextCapitalization.words,
                                   style: const TextStyle(color: Colors.white),
@@ -260,9 +259,11 @@ class _RentalCompanyRegistrationScreenState
                                     'Owner full name',
                                     Icons.badge_outlined,
                                   ),
-                                  validator: _required,
+                                  validator: SafarValidation.name,
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _ownerEmail,
                                   keyboardType: TextInputType.emailAddress,
                                   style: const TextStyle(color: Colors.white),
@@ -270,9 +271,11 @@ class _RentalCompanyRegistrationScreenState
                                     'Owner email address',
                                     Icons.mail_outline_rounded,
                                   ),
-                                  validator: _emailError,
+                                  validator: SafarValidation.email,
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _ownerPhone,
                                   keyboardType: TextInputType.phone,
                                   style: const TextStyle(color: Colors.white),
@@ -280,9 +283,7 @@ class _RentalCompanyRegistrationScreenState
                                     'Owner contact number',
                                     Icons.phone_outlined,
                                   ),
-                                  validator: (v) => (v?.trim().length ?? 0) < 7
-                                      ? 'Enter a valid phone number'
-                                      : null,
+                                  validator: SafarValidation.phone,
                                 ),
                                 const SizedBox(height: 2),
                                 _section(
@@ -291,6 +292,8 @@ class _RentalCompanyRegistrationScreenState
                                   'The information travelers will see on your profile',
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _company,
                                   textCapitalization: TextCapitalization.words,
                                   style: const TextStyle(color: Colors.white),
@@ -298,9 +301,11 @@ class _RentalCompanyRegistrationScreenState
                                     'Company name',
                                     Icons.business_outlined,
                                   ),
-                                  validator: _required,
+                                  validator: SafarValidation.businessName,
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _address,
                                   textCapitalization: TextCapitalization.words,
                                   style: const TextStyle(color: Colors.white),
@@ -311,6 +316,8 @@ class _RentalCompanyRegistrationScreenState
                                   validator: _required,
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _description,
                                   minLines: 2,
                                   maxLines: 4,
@@ -323,6 +330,8 @@ class _RentalCompanyRegistrationScreenState
                                   validator: _required,
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _phone,
                                   keyboardType: TextInputType.phone,
                                   style: const TextStyle(color: Colors.white),
@@ -330,11 +339,11 @@ class _RentalCompanyRegistrationScreenState
                                     'Company phone / WhatsApp',
                                     Icons.chat_outlined,
                                   ),
-                                  validator: (v) => (v?.trim().length ?? 0) < 7
-                                      ? 'Enter a valid company contact'
-                                      : null,
+                                  validator: SafarValidation.businessPhone,
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _locations,
                                   textCapitalization: TextCapitalization.words,
                                   style: const TextStyle(color: Colors.white),
@@ -346,6 +355,8 @@ class _RentalCompanyRegistrationScreenState
                                   validator: _required,
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _fleet,
                                   keyboardType: TextInputType.number,
                                   style: const TextStyle(color: Colors.white),
@@ -365,6 +376,8 @@ class _RentalCompanyRegistrationScreenState
                                   'Use these credentials to log in to your company account',
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _email,
                                   keyboardType: TextInputType.emailAddress,
                                   style: const TextStyle(color: Colors.white),
@@ -372,9 +385,11 @@ class _RentalCompanyRegistrationScreenState
                                     'Company email address',
                                     Icons.mail_outline_rounded,
                                   ),
-                                  validator: _emailError,
+                                  validator: SafarValidation.email,
                                 ),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _password,
                                   obscureText: !_showPassword,
                                   style: const TextStyle(color: Colors.white),

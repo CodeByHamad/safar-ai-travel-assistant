@@ -177,6 +177,10 @@ void main() {
     });
     await tester.tap(find.text('Send Reset Link'));
     await tester.pump();
+    expect(find.text('Enter your email address.'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), 'a..b@example.com');
+    await tester.tap(find.text('Send Reset Link'));
+    await tester.pump();
     expect(find.text('Enter a valid email address.'), findsOneWidget);
     expect(calls, 0);
   });

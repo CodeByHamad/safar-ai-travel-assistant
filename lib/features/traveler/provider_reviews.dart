@@ -82,7 +82,7 @@ class ProviderReviewsRepository {
   }
 }
 
-class ProviderRating extends StatelessWidget {
+class ProviderRating extends StatefulWidget {
   const ProviderRating({
     super.key,
     required this.ownerUid,
@@ -94,6 +94,34 @@ class ProviderRating extends StatelessWidget {
   final ReservationKind kind;
   final Color? color;
   final VoidCallback? onTap;
+  @override
+  State<ProviderRating> createState() => _ProviderRatingState();
+}
+
+class _ProviderRatingState extends State<ProviderRating> {
+  Stream<List<Map<String, dynamic>>>? _reviews;
+  String? get ownerUid => widget.ownerUid;
+  ReservationKind get kind => widget.kind;
+  Color? get color => widget.color;
+  VoidCallback? get onTap => widget.onTap;
+  @override
+  void initState() {
+    super.initState();
+    _subscribe();
+  }
+
+  @override
+  void didUpdateWidget(covariant ProviderRating oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ownerUid != ownerUid || oldWidget.kind != kind) _subscribe();
+  }
+
+  void _subscribe() {
+    _reviews = ownerUid == null || Firebase.apps.isEmpty
+        ? null
+        : ProviderReviewsRepository(ownerUid!, kind).watch();
+  }
+
   @override
   Widget build(BuildContext context) {
     Widget label(String text) => InkWell(
@@ -118,9 +146,9 @@ class ProviderRating extends StatelessWidget {
         ),
       ),
     );
-    if (ownerUid == null || Firebase.apps.isEmpty) return label('New');
+    if (_reviews == null) return label('New');
     return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: ProviderReviewsRepository(ownerUid!, kind).watch(),
+      stream: _reviews,
       builder: (context, s) {
         final items = s.data ?? [];
         return label(

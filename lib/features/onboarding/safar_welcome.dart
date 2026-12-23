@@ -1,3 +1,4 @@
+import '../auth/safar_validation.dart';
 import '../../core/platform/safar_method_channel.dart';
 import '../../core/config/safar_build.dart';
 
@@ -914,6 +915,7 @@ class _AccessFormState extends State<_AccessForm> {
                                   ),
                                   if (widget.register) ...[
                                     TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
                                       controller: _name,
                                       textCapitalization:
                                           TextCapitalization.words,
@@ -930,13 +932,11 @@ class _AccessFormState extends State<_AccessForm> {
                                           Icons.person_outline_rounded,
                                         ),
                                       ),
-                                      validator: (value) =>
-                                          (value ?? '').trim().isEmpty
-                                          ? 'Enter your name'
-                                          : null,
+                                      validator: SafarValidation.name,
                                     ),
                                     if (businessRole)
                                       TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
                                         controller: _business,
                                         textCapitalization:
                                             TextCapitalization.words,
@@ -958,12 +958,10 @@ class _AccessFormState extends State<_AccessForm> {
                                           },
                                           prefixIcon: Icon(role.icon),
                                         ),
-                                        validator: (value) =>
-                                            (value ?? '').trim().isEmpty
-                                            ? 'Enter your business name'
-                                            : null,
+                                        validator: SafarValidation.businessName,
                                       ),
                                     TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
                                       controller: _phone,
                                       keyboardType: TextInputType.phone,
                                       style: const TextStyle(
@@ -975,13 +973,11 @@ class _AccessFormState extends State<_AccessForm> {
                                         labelText: 'Phone number',
                                         prefixIcon: Icon(Icons.phone_outlined),
                                       ),
-                                      validator: (value) =>
-                                          (value ?? '').trim().length < 7
-                                          ? 'Enter a valid phone number'
-                                          : null,
+                                      validator: SafarValidation.phone,
                                     ),
                                   ],
                                   TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
                                     controller: _email,
                                     keyboardType: TextInputType.emailAddress,
                                     style: const TextStyle(
@@ -995,13 +991,10 @@ class _AccessFormState extends State<_AccessForm> {
                                         Icons.mail_outline_rounded,
                                       ),
                                     ),
-                                    validator: (value) =>
-                                        RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                                            .hasMatch(value?.trim() ?? '')
-                                        ? null
-                                        : 'Enter a valid email address',
+                                    validator: SafarValidation.email,
                                   ),
                                   TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
                                     controller: _password,
                                     obscureText: !_showPassword,
                                     style: const TextStyle(

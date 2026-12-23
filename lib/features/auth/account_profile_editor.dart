@@ -1,3 +1,5 @@
+import 'safar_validation.dart';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -275,6 +277,7 @@ class _AccountProfileEditorState extends State<AccountProfileEditor> {
                       ),
                       const SizedBox(height: 20),
                       TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
                         controller: _name,
                         enabled: !_saving,
                         textCapitalization: TextCapitalization.words,
@@ -283,12 +286,11 @@ class _AccountProfileEditorState extends State<AccountProfileEditor> {
                           labelText: 'Full Name',
                           prefixIcon: Icon(CupertinoIcons.person),
                         ),
-                        validator: (s) => (s ?? '').trim().isEmpty
-                            ? 'Enter your name.'
-                            : null,
+                        validator: SafarValidation.name,
                       ),
                       const SizedBox(height: 14),
                       TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
                         controller: _phone,
                         enabled: !_saving,
                         keyboardType: TextInputType.phone,
@@ -297,18 +299,7 @@ class _AccountProfileEditorState extends State<AccountProfileEditor> {
                           labelText: 'Phone Number',
                           prefixIcon: Icon(CupertinoIcons.phone),
                         ),
-                        validator: (s) {
-                          final digits = (s ?? '').replaceAll(
-                            RegExp(r'\D'),
-                            '',
-                          );
-                          return digits.length < 7 ||
-                                  digits.length > 15 ||
-                                  !RegExp(r'^\+?[0-9 ()-]+$')
-                                      .hasMatch((s ?? '').trim())
-                              ? 'Enter a valid phone number.'
-                              : null;
-                        },
+                        validator: SafarValidation.phone,
                       ),
                     ],
                   ),
@@ -501,21 +492,19 @@ class _ChangeEmailDialogState extends State<_ChangeEmailDialog> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
                       controller: _email,
                       enabled: !_busy && !_reauth,
                       keyboardType: TextInputType.emailAddress,
                       decoration: const InputDecoration(
                         labelText: 'New Email Address',
                       ),
-                      validator: (s) =>
-                          RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
-                              .hasMatch((s ?? '').trim())
-                          ? null
-                          : 'Enter a valid email address.',
+                      validator: SafarValidation.email,
                     ),
                     if (_reauth && widget.service.passwordAccount) ...[
                       const SizedBox(height: 16),
                       TextFormField(
+    autovalidateMode: AutovalidateMode.onUserInteraction,
                         controller: _password,
                         enabled: !_busy,
                         obscureText: true,

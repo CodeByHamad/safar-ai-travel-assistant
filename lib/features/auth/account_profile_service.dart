@@ -1,3 +1,5 @@
+import 'safar_validation.dart';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 
@@ -50,14 +52,8 @@ class AccountProfileService {
   }) async {
     final user = _auth.currentUser;
     if (user == null) throw const IncompleteSafarProfileException();
-    if (name.trim().isEmpty || name.trim().length > 100)
-      throw ArgumentError('Enter a name up to 100 characters.');
-    final digits = phone.replaceAll(RegExp(r'\D'), '');
-    if (!RegExp(r'^\+?[0-9 ()-]{7,24}$').hasMatch(phone.trim()) ||
-        digits.length < 7 ||
-        digits.length > 15) {
-      throw ArgumentError('Enter a valid phone number.');
-    }
+    SafarValidation.requireValid(SafarValidation.name(name));
+    SafarValidation.requireValid(SafarValidation.phone(phone));
     final url = photo == null
         ? null
         : await _uploader.uploadAvatar(user, photo);
@@ -84,8 +80,7 @@ class AccountProfileService {
     final user = _auth.currentUser;
     if (user == null) throw const IncompleteSafarProfileException();
     final next = email.trim();
-    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(next))
-      throw ArgumentError('Enter a valid email address.');
+    SafarValidation.requireValid(SafarValidation.email(next));
     if (next.toLowerCase() == user.email?.toLowerCase())
       throw ArgumentError('Enter a different email address.');
     // Never write an unverified client-supplied email to the Firestore profile.

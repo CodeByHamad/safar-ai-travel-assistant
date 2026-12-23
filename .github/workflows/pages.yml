@@ -45,6 +45,8 @@ jobs:
           test/traveler_live_features_test.dart
           test/travel_agency_backend_test.dart
           test/traveler_booking_slip_test.dart
+          test/validation_and_loading_test.dart
+          test/email_otp_test.dart
       - name: Verify public build uses real accounts
         run: flutter test --dart-define=SAFAR_ENABLE_DEMO=false test/published_build_test.dart
       - name: Build the web application
@@ -52,6 +54,7 @@ jobs:
           flutter build web --release --no-pub --no-wasm-dry-run
           --base-href=/${{ github.event.repository.name }}/
           --dart-define=SAFAR_ENABLE_DEMO=false
+          --dart-define=SAFAR_REQUIRE_EMAIL_OTP=false
           --dart-define=SAFAR_IMAGE_WORKER_URL=https://safar-imagekit-auth-staging.malikhammad3889.workers.dev
       - name: Configure Pages
         uses: actions/configure-pages@v5

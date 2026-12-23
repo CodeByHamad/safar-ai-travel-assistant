@@ -4,10 +4,11 @@ let cache = { expires: 0, refreshed: 0, keys: new Map() };
 let loadingKeys;
 
 export class ApiError extends Error {
-  constructor(status, code) {
+  constructor(status, code, details = {}) {
     super(code);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -77,7 +78,7 @@ export async function verifyFirebaseUser(request, projectId, keyFor = getKey, no
     const algorithm = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
     const key = await crypto.subtle.importKey('jwk', jwk, algorithm, false, ['verify']);
     if (await crypto.subtle.verify(algorithm.name, key, signature, encoder.encode(parts.slice(0, 2).join('.')))) {
-      return { uid: claims.sub, token };
+      return { uid: claims.sub, token, emailVerified: claims.email_verified === true, authTime: claims.auth_time };
     }
   } catch {
     // Invalid key or signature.

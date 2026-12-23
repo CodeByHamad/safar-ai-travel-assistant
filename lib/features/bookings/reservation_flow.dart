@@ -1,3 +1,4 @@
+import '../auth/safar_validation.dart';
 import '../traveler/traveler_offer_repository.dart';
 import '../traveler/agency_directory_repository.dart';
 
@@ -388,8 +389,7 @@ class _ReservationFlowState extends State<ReservationFlow> {
         prefixIcon: const Icon(Icons.person_outline),
         border: _rentalFieldBorder(),
       ),
-      validator: (value) =>
-          (value ?? '').trim().isEmpty ? 'Enter the guest’s name' : null,
+      validator: SafarValidation.name,
     ),
     const SizedBox(height: 10),
     TextFormField(
@@ -402,15 +402,7 @@ class _ReservationFlowState extends State<ReservationFlow> {
         prefixIcon: const Icon(Icons.phone_outlined),
         border: _rentalFieldBorder(),
       ),
-      validator: (value) {
-        final phone = (value ?? '').trim();
-        final digits = phone.replaceAll(RegExp(r'\D'), '');
-        if (phone.isEmpty) return 'Enter a phone number';
-        if (digits.length < 7 || digits.length > 15) {
-          return 'Enter a valid phone number';
-        }
-        return null;
-      },
+      validator: SafarValidation.phone,
     ),
   ]);
 

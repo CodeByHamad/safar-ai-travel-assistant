@@ -1,3 +1,5 @@
+import 'safar_validation.dart';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -12,17 +14,22 @@ class SafarAuthService {
     FirebaseAuth? auth,
     UserProfileRepository? profiles,
     RegistrationCoverUploader? coverUploader,
+    this.onEmailVerificationRequired,
+    this.requireVerifiedEmail = true,
   }) : _auth = auth ?? FirebaseAuth.instance,
        _profiles = profiles ?? UserProfileRepository(),
        _coverUploader = coverUploader ?? RegistrationCoverUploader();
 
+  final Future<void> Function(User user)? onEmailVerificationRequired;
+  final bool requireVerifiedEmail;
   final FirebaseAuth _auth;
   final UserProfileRepository _profiles;
   final RegistrationCoverUploader _coverUploader;
   static final GoogleSignIn _google = GoogleSignIn.instance;
   static Future<void>? _googleInitialization;
 
-  Stream<User?> get authStateChanges => _auth.authStateChanges();
+  late final Stream<User?> _sessionChanges = _auth.authStateChanges();
+  Stream<User?> get authStateChanges => _sessionChanges;
   User? get currentUser => _auth.currentUser;
 
   Future<SafarUserProfile> register({
@@ -33,6 +40,36 @@ class SafarAuthService {
     String? phone,
     Map<String, dynamic>? businessProfile,
   }) async {
+    SafarValidation.requireValid(SafarValidation.email(email));
+    SafarValidation.requireValid(SafarValidation.name(displayName));
+    SafarValidation.requireValid(
+      role.isBusiness
+          ? SafarValidation.businessPhone(phone)
+          : SafarValidation.phone(phone),
+    );
+    SafarValidation.requireValid(SafarValidation.password(password));
+    if (role.isBusiness) {
+      if (businessProfile == null)
+        throw ArgumentError('Business details are required.');
+      SafarValidation.requireValid(
+        SafarValidation.businessName(
+          businessProfile['businessName'] as String?,
+        ),
+      );
+      for (final field in ['email', 'ownerEmail']) {
+        SafarValidation.requireValid(
+          SafarValidation.email(businessProfile[field] as String?),
+        );
+      }
+      SafarValidation.requireValid(
+        SafarValidation.name(businessProfile['ownerName'] as String?),
+      );
+      for (final field in ['phone', 'ownerPhone']) {
+        SafarValidation.requireValid(
+          SafarValidation.businessPhone(businessProfile[field] as String?),
+        );
+      }
+    }
     final address = email.trim();
     final current = _auth.currentUser;
     final user = current?.email?.toLowerCase() == address.toLowerCase()
@@ -50,6 +87,7 @@ class SafarAuthService {
       phone: phone,
       authProviders: providers,
     );
+    await _verifyEmail(user);
     final resolvedBusinessProfile = businessProfile == null
         ? null
         : Map<String, dynamic>.from(businessProfile);
@@ -69,13 +107,31 @@ class SafarAuthService {
     await _profiles.createProfile(
       uid: user.uid,
       role: role,
-      email: user.email ?? address,
+      email: _auth.currentUser?.email ?? user.email ?? address,
       displayName: displayName,
       phone: phone,
       authProviders: providers,
       businessProfile: resolvedBusinessProfile,
     );
     return (await _profiles.load(user.uid))!;
+  }
+
+  Future<void> _verifyEmail(User user) async {
+    if (!requireVerifiedEmail || user.emailVerified) return;
+    try {
+      final verify = onEmailVerificationRequired;
+      if (verify == null) throw const EmailVerificationRequiredException();
+      await verify(user);
+      final current = _auth.currentUser;
+      if (current?.uid != user.uid || !current!.emailVerified)
+        throw const EmailVerificationRequiredException();
+      final token = await current.getIdToken(true);
+      if (token == null || token.isEmpty)
+        throw const EmailVerificationRequiredException();
+    } catch (_) {
+      if (_auth.currentUser?.uid == user.uid) await _auth.signOut();
+      rethrow;
+    }
   }
 
   Future<User> _registrationUser(String email, String password) async {
@@ -112,19 +168,28 @@ class SafarAuthService {
     required String password,
     required SafarUserRole selectedRole,
   }) async {
+    SafarValidation.requireValid(SafarValidation.email(email));
+    if (password.isEmpty) throw ArgumentError('Enter your password.');
     final result = await _auth.signInWithEmailAndPassword(
       email: email.trim(),
       password: password,
     );
     final user = result.user!;
     final profile = await _profiles.load(user.uid);
-    if (profile == null) throw const IncompleteSafarProfileException();
+    if (profile == null) {
+      await _auth.signOut();
+      throw const IncompleteSafarProfileException();
+    }
     if (profile.role != selectedRole) {
       await _auth.signOut();
       throw const SelectedRoleMismatchException();
     }
-    if (!profile.isComplete) throw const IncompleteSafarProfileException();
-    return (user, profile);
+    if (!profile.isComplete) {
+      await _auth.signOut();
+      throw const IncompleteSafarProfileException();
+    }
+    await _verifyEmail(user);
+    return (_auth.currentUser ?? user, profile);
   }
 
   Future<(User, SafarUserProfile)> signInGoogleTraveler() async {
@@ -205,8 +270,10 @@ class SafarAuthService {
     }
   }
 
-  Future<void> sendPasswordReset(String email) =>
-      _auth.sendPasswordResetEmail(email: email.trim());
+  Future<void> sendPasswordReset(String email) {
+    SafarValidation.requireValid(SafarValidation.email(email));
+    return _auth.sendPasswordResetEmail(email: email.trim());
+  }
 
   Future<void> reauthenticateForProfile({String? password}) async {
     final user = currentUser;
@@ -281,3 +348,11 @@ String googleSignInFailureMessage(
   _ =>
     'Google sign-in failed (${error.code.name}). Check your connection and try again.',
 };
+
+class EmailVerificationRequiredException implements Exception {
+  const EmailVerificationRequiredException();
+}
+
+class EmailVerificationCancelledException implements Exception {
+  const EmailVerificationCancelledException();
+}

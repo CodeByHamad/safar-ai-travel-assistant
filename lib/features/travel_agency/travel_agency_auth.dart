@@ -1,3 +1,5 @@
+import '../auth/safar_validation.dart';
+
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -74,11 +76,6 @@ class _TravelAgencyRegistrationScreenState
 
   String? _required(String? value) =>
       (value ?? '').trim().isEmpty ? 'This field is required' : null;
-
-  String? _validEmail(String? value) =>
-      RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value?.trim() ?? '')
-      ? null
-      : 'Enter a valid email address';
 
   InputDecoration _input(String label, IconData icon, {String? hint}) =>
       InputDecoration(
@@ -226,6 +223,8 @@ class _TravelAgencyRegistrationScreenState
                                 ),
                                 const SizedBox(height: 12),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _owner,
                                   style: const TextStyle(color: Colors.white),
                                   textCapitalization: TextCapitalization.words,
@@ -233,10 +232,12 @@ class _TravelAgencyRegistrationScreenState
                                     'Owner full name',
                                     Icons.badge_outlined,
                                   ),
-                                  validator: _required,
+                                  validator: SafarValidation.name,
                                 ),
                                 const SizedBox(height: 10),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _ownerEmail,
                                   style: const TextStyle(color: Colors.white),
                                   keyboardType: TextInputType.emailAddress,
@@ -244,10 +245,12 @@ class _TravelAgencyRegistrationScreenState
                                     'Owner email address',
                                     Icons.mail_outline,
                                   ),
-                                  validator: _validEmail,
+                                  validator: SafarValidation.email,
                                 ),
                                 const SizedBox(height: 10),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _ownerPhone,
                                   style: const TextStyle(color: Colors.white),
                                   keyboardType: TextInputType.phone,
@@ -255,10 +258,7 @@ class _TravelAgencyRegistrationScreenState
                                     'Owner contact number',
                                     Icons.phone_outlined,
                                   ),
-                                  validator: (value) =>
-                                      (value?.trim().length ?? 0) < 7
-                                      ? 'Enter a valid phone number'
-                                      : null,
+                                  validator: SafarValidation.phone,
                                 ),
                                 const SizedBox(height: 16),
                                 _section(
@@ -268,6 +268,8 @@ class _TravelAgencyRegistrationScreenState
                                 ),
                                 const SizedBox(height: 12),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _agency,
                                   style: const TextStyle(color: Colors.white),
                                   textCapitalization: TextCapitalization.words,
@@ -275,10 +277,12 @@ class _TravelAgencyRegistrationScreenState
                                     'Agency name',
                                     Icons.luggage_outlined,
                                   ),
-                                  validator: _required,
+                                  validator: SafarValidation.businessName,
                                 ),
                                 const SizedBox(height: 10),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _address,
                                   style: const TextStyle(color: Colors.white),
                                   decoration: _input(
@@ -289,6 +293,8 @@ class _TravelAgencyRegistrationScreenState
                                 ),
                                 const SizedBox(height: 10),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _description,
                                   style: const TextStyle(color: Colors.white),
                                   minLines: 2,
@@ -301,6 +307,8 @@ class _TravelAgencyRegistrationScreenState
                                 ),
                                 const SizedBox(height: 10),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _phone,
                                   style: const TextStyle(color: Colors.white),
                                   keyboardType: TextInputType.phone,
@@ -308,13 +316,12 @@ class _TravelAgencyRegistrationScreenState
                                     'Phone / WhatsApp',
                                     Icons.call_outlined,
                                   ),
-                                  validator: (value) =>
-                                      (value?.trim().length ?? 0) < 7
-                                      ? 'Enter a valid phone number'
-                                      : null,
+                                  validator: SafarValidation.businessPhone,
                                 ),
                                 const SizedBox(height: 10),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _email,
                                   style: const TextStyle(color: Colors.white),
                                   keyboardType: TextInputType.emailAddress,
@@ -322,10 +329,12 @@ class _TravelAgencyRegistrationScreenState
                                     'Agency email',
                                     Icons.alternate_email,
                                   ),
-                                  validator: _validEmail,
+                                  validator: SafarValidation.email,
                                 ),
                                 const SizedBox(height: 10),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _password,
                                   style: const TextStyle(color: Colors.white),
                                   obscureText: !_showPassword,
@@ -353,6 +362,8 @@ class _TravelAgencyRegistrationScreenState
                                 ),
                                 const SizedBox(height: 10),
                                 TextFormField(
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
                                   controller: _areas,
                                   style: const TextStyle(color: Colors.white),
                                   decoration: _input(
